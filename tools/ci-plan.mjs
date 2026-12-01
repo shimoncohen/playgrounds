@@ -13,7 +13,7 @@ const COURSE = '^shell-quest full course';
 // shared/catalog.js repeats every quest's chapter counts, so any quest change re-checks it.
 const CATALOG = 'tests/trophy/catalog.test.mjs';
 // Sections that live in a top-level folder of their own instead of programming/<name>-quest/.
-const SECTIONS = ['math'];
+const SECTIONS = ['math', 'courses'];
 // Changes here cannot affect a page or a test.
 const IGNORED = [/^docs\//, /\.md$/, /^LICENSE$/, /^\.claude\//, /^\.github\/ISSUE_TEMPLATE\//];
 
