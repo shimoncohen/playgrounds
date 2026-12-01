@@ -68,6 +68,8 @@ const REJECTS = [
   ['note too long', text({ ...EXAMPLE, note: 'a'.repeat(501) }), 'The note can be at most 500 characters.'],
   ['steps missing', text({ ...EXAMPLE, steps: undefined }), 'The course needs a list of steps.'],
   ['steps not an array', text({ ...EXAMPLE, steps: {} }), 'The course needs a list of steps.'],
+  ['no steps', text(withSteps()), 'A course needs at least one step.'],
+  ['no steps after a bad title', text({ ...EXAMPLE, title: '', steps: [] }), 'The course needs a title.'],
   ['too many steps', text({ ...EXAMPLE, steps: Array.from({ length: 201 }, () => ({ quest: 'ds-quest' })) }), 'A course can have at most 200 steps.'],
   ['step null', text(withSteps({ quest: 'ds-quest' }, null)), 'Step 2 is not a valid step.'],
   ['step an array', text(withSteps([])), 'Step 1 is not a valid step.'],
@@ -151,9 +153,4 @@ test('a partly valid mission list makes the whole step unavailable', () => {
 test('missions are listed in quest order without duplicates', () => {
   const r = C.resolveCourse(C.parseCourse(text(withSteps({ quest: 'ds-quest', chapters: '2', missions: '3,1-2,2' }))), sandbox.Catalog);
   assert.deepEqual(plain(r.steps[0].units), [[1, 0], [1, 1], [1, 2]]);
-});
-
-test('a course with no steps parses and totals 0', () => {
-  assert.deepEqual(parse(withSteps()).steps, []);
-  assert.equal(resolve(withSteps()).total, 0);
 });

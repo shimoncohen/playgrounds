@@ -30,6 +30,7 @@
     if (o.note !== undefined && typeof o.note !== 'string') throw new Error('The note must be text.');
     if (o.note !== undefined && o.note.length > LIMITS.note) throw new Error('The note can be at most 500 characters.');
     if (!Array.isArray(o.steps)) throw new Error('The course needs a list of steps.');
+    if (o.steps.length === 0) throw new Error('A course needs at least one step.');
     if (o.steps.length > LIMITS.steps) throw new Error('A course can have at most 200 steps.');
     const steps = o.steps.map((s, i) => {
       const n = i + 1;
