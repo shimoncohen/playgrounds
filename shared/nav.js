@@ -1,6 +1,6 @@
 /* Links shared by every playground: a way back to the landing page (in the header) and a feature-request
  * button (in a footer line). Load after the header exists (end of <body>). The back link only appears on pages served from a
- * <name>-quest/, math/, programming/ or trophy-room/ folder, so it stays out of the claude.ai artifact bundle, where "../" leads nowhere. */
+ * <name>-quest/, math/, programming/, trophy-room/ or courses/ folder, so it stays out of the claude.ai artifact bundle, where "../" leads nowhere. */
 (() => {
   'use strict';
   const host = document.querySelector('header.top');
@@ -22,7 +22,7 @@
   };
 
   // Pages one folder deeper (a Math track, a quest in programming/) climb one more level to get home.
-  const at = /\/((?:programming\/)?\w+-quest\/(?:\w+\/)?|math\/(?:\w+\/)?|programming\/|trophy-room\/)(?:index\.html)?$/.exec(location.pathname);
+  const at = /\/((?:programming\/)?\w+-quest\/(?:\w+\/)?|math\/(?:\w+\/)?|programming\/|trophy-room\/|courses\/)(?:index\.html)?$/.exec(location.pathname);
   if (at) {
     const root = '../'.repeat(at[1].split('/').length - 1);
     const page = location.protocol === 'file:' ? 'index.html' : '';

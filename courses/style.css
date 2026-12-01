@@ -1,0 +1,30 @@
+main{max-width:640px;margin:28px auto 0}
+.box{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:20px}
+.pick{display:block;font-weight:700}
+.pick input{display:block;max-width:100%;margin-top:6px;font:inherit}
+.notice:empty,.status:empty{display:none}
+.notice,.status{margin:12px 0 0;overflow-wrap:anywhere}
+.muted{margin:12px 0 0;color:var(--muted);font-size:14px}
+.courses{list-style:none;margin:12px 0 0;padding:0}
+.courses li{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:4px 12px;padding:8px 0;border-bottom:1px solid var(--surface-2)}
+.title{font-weight:700;overflow-wrap:anywhere;flex:1 1 12ch}
+.courses button{font:inherit;cursor:pointer}
+.view{margin-top:16px}
+.view h2{margin:0;overflow-wrap:anywhere}
+.view p{overflow-wrap:anywhere}
+.overall{font-weight:700;margin:12px 0 6px}
+.bar{height:10px;border-radius:5px;background:var(--surface-2);overflow:hidden;margin-bottom:14px}
+.bar span{display:block;height:100%;background:var(--accent)}
+.steps{margin:18px 0 0;padding-left:24px}
+.steps li{padding:8px 0;border-bottom:1px solid var(--surface-2);overflow-wrap:anywhere}
+.steps .label{font-weight:700;display:block}
+.steps .count,.steps .mark{color:var(--muted);font-size:14px;margin-right:10px}
+.steps .na{color:var(--muted);font-style:italic}
+.steps .skip{margin:4px 0;font-size:14px;color:var(--muted)}
+.steps .open{font-weight:700;color:var(--accent-text)}
+.share{display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.share button{font:inherit;cursor:pointer;background:none;color:var(--ink)}
+.link{display:block;width:100%;box-sizing:border-box;margin-top:8px;font:inherit;font-size:14px}
+.warn{margin:6px 0 0;font-size:14px}
+.warn:empty{display:none}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

@@ -103,6 +103,7 @@ test('landing page links to the Trophy Room, GitHub and the feature request form
   const hrefs = await page.$$eval('a.btn', a => a.map(x => x.getAttribute('href')));
   assert.deepEqual(hrefs, [
     'trophy-room/',
+    'courses/',
     'https://github.com/shimoncohen/playgrounds',
     'https://github.com/shimoncohen/playgrounds/issues/new?template=feature-request.yml',
   ]);
@@ -2784,7 +2785,7 @@ test('Settings panel switches theme between Auto, Light and Dark, remembers it a
 });
 
 test('Settings panel opens from one header button, closes on Escape or an outside click, and fits a phone', async () => {
-  for (const url of [base + '/', ...PAGES.map(u => `${base}/${u}`)]) {
+  for (const url of [base + '/', `${base}/courses/`, ...PAGES.map(u => `${base}/${u}`)]) {
     const { ctx, page, errors } = await open(url, { viewport: { width: 390, height: 800 } });
     assert.equal(await page.locator('.st-trigger').count(), 1, url);
     assert.equal(await page.locator('.theme-toggle, .story-toggle').count(), 0, `${url}: the old buttons are gone`);
@@ -6201,6 +6202,417 @@ test('script-quest: the curl check judges the code that ran, not the file as edi
   const base2 = await wins();
   await type('curl localhost:3000');
   try { await until(async () => (await wins()) > base2, 8000); } catch { assert.fail(`the check read the edited file. Terminal tail: ${(await screen()).slice(-400)}`); }
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+// ---- Team courses page ----
+const COURSE_KEY = 'playgrounds-courses-v1';
+const mkCourse = (id, title = 'Course ' + id) => ({ format: 'playgrounds-course', version: 1, id, title, steps: [{ quest: 'shell-quest', chapters: '1' }] });
+const courseFile = (obj, name = obj.id + '.course.json') => { const f = path.join(tmp, name); fs.writeFileSync(f, typeof obj === 'string' ? obj : JSON.stringify(obj)); return f; };
+// Seeds once per context, so a reload keeps what the page wrote.
+const seedKey = (key, value) => c => c.addInitScript(([k, v]) => { if (!localStorage.getItem('seeded-' + k)) { localStorage.setItem('seeded-' + k, '1'); localStorage.setItem(k, v); } }, [key, value]);
+const seedCourses = list => seedKey(COURSE_KEY, JSON.stringify({ v: 1, courses: list }));
+const storedCourses = async page => JSON.parse(await read(page, COURSE_KEY)).courses;
+const listed = page => page.$$eval('#list li', l => l.map(x => x.querySelector('.title').textContent));
+const status = page => page.textContent('#status');
+const notice = page => page.textContent('#notice');
+// A #course= hash for a course, made by the engine inside a page that has it.
+async function linkHash(course) {
+  const { ctx, page } = await open(`${base}/courses/`);
+  const h = await page.evaluate(c => Courses.encodeLink(c, ''), course);
+  await ctx.close();
+  return h;
+}
+
+test('courses page opens empty with no message and no errors', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`);
+  assert.equal((await status(page)).trim(), '');
+  assert.equal((await notice(page)).trim(), '');
+  assert.deepEqual(await listed(page), []);
+  assert.ok(await page.isVisible('#empty'));
+  assert.match(await page.textContent('.keep'), /stored in this browser/);
+  await page.evaluate(() => { location.hash = '#other'; });
+  await page.waitForTimeout(300);
+  assert.equal((await status(page)).trim(), '', 'a hash that is not a course link does nothing');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page has the back link and the Trophy button', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`);
+  assert.equal(await page.getAttribute('header.top a.nv-home', 'href'), '../');
+  assert.equal(await page.getAttribute('a.nv-trophy', 'href'), '../trophy-room/');
+  assert.ok(await page.getAttribute('a.nv-trophy', 'aria-label'));
+  await page.click('header.top a.nv-home');
+  await page.waitForSelector('a.card[href="programming/"]');
+  assert.equal(new URL(page.url()).pathname, '/');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses landing page has no horizontal overflow at 390px', async () => {
+  const { ctx, page, errors } = await open(`${base}/`, { viewport: { width: 390, height: 844 } });
+  assert.equal(await overflow(page), false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page loads a file and a link, keeps them after reload and removes one', async () => {
+  const hashB = await linkHash(mkCourse('course-b', 'Beta'));
+  const hashC = await linkHash(mkCourse('course-c', 'Gamma'));
+  const { ctx, page, errors } = await open(`${base}/courses/${hashB}`);
+  await until(async () => (await listed(page)).length === 1);
+  assert.equal(await status(page), 'Added "Beta".');
+  assert.equal(await page.evaluate(() => location.hash), '', 'the hash is dropped after the link loads');
+  await page.setInputFiles('#file', courseFile(mkCourse('course-a', 'Alpha')));
+  await until(async () => (await status(page)) === 'Added "Alpha".');
+  await page.evaluate(h => { location.hash = h; }, hashC);
+  await until(async () => (await listed(page)).length === 3);
+  assert.equal(await status(page), 'Added "Gamma".');
+  assert.deepEqual((await listed(page)).sort(), ['Alpha', 'Beta', 'Gamma']);
+  assert.equal(await page.textContent('#view h2'), 'Gamma', 'an added course is selected');
+  await page.click('#list li:has(.title:text-is("Alpha")) button.show');
+  await until(async () => (await page.textContent('#view h2')) === 'Alpha');
+  await page.reload();
+  assert.deepEqual((await listed(page)).sort(), ['Alpha', 'Beta', 'Gamma'], 'kept after reload');
+  await page.click('#list li:has(.title:text-is("Beta")) button.remove');
+  await until(async () => (await listed(page)).length === 2);
+  assert.equal((await status(page)).trim(), '', 'Remove clears the stale Added message');
+  assert.deepEqual((await storedCourses(page)).map(x => x.id).sort(), ['course-a', 'course-c']);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page never changes a quest save', async () => {
+  const seed = c => c.addInitScript(() => {
+    if (localStorage.getItem('seeded')) return;
+    localStorage.setItem('seeded', '1');
+    localStorage.setItem('shell-quest-v1', JSON.stringify({ done: { '0.0': true }, xp: 5 }));
+    localStorage.setItem('ds-quest-v1', JSON.stringify({ done: { '1.1': true } }));
+  });
+  const hash = await linkHash(mkCourse('course-b'));
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, seed);
+  const snap = () => page.evaluate(k => Object.fromEntries(Object.keys(localStorage).filter(x => x !== k && x !== 'seeded').sort().map(x => [x, localStorage.getItem(x)])), COURSE_KEY);
+  const before = await snap();
+  assert.ok(before['shell-quest-v1'] && before['ds-quest-v1']);
+  assert.equal(before['script-quest-v1'], undefined);
+  await page.setInputFiles('#file', courseFile(mkCourse('course-a')));
+  await until(async () => (await listed(page)).length === 1);
+  await page.evaluate(h => { location.hash = h; }, hash);
+  await until(async () => (await listed(page)).length === 2);
+  assert.deepEqual(await snap(), before);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page refuses the 11th course and keeps the stored ones', async () => {
+  const ten = Array.from({ length: 10 }, (_, i) => mkCourse('course-' + String(i).padStart(2, '0')));
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, seedCourses(ten));
+  const raw = await read(page, COURSE_KEY);
+  await page.setInputFiles('#file', courseFile(mkCourse('one-more')));
+  await until(async () => (await status(page)).includes('You have 10 courses'));
+  assert.equal(await status(page), 'You have 10 courses. Remove one to add this.');
+  assert.equal(await read(page, COURSE_KEY), raw);
+  assert.equal((await listed(page)).length, 10);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page asks before replacing a stored id and cancelling keeps the copy', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, seedCourses([mkCourse('course-a', 'Old title')]));
+  page.removeAllListeners('dialog');
+  const messages = [];
+  page.once('dialog', d => { messages.push(d.message()); d.dismiss(); });
+  await page.setInputFiles('#file', courseFile(mkCourse('course-a', 'New title'), 'again.course.json'));
+  await until(async () => messages.length === 1);
+  assert.equal(messages[0], 'Replace the stored course?');
+  await page.waitForTimeout(300);
+  assert.deepEqual(await listed(page), ['Old title']);
+  assert.equal((await storedCourses(page))[0].title, 'Old title');
+  page.once('dialog', d => d.accept());
+  await page.setInputFiles('#file', courseFile(mkCourse('course-a', 'New title'), 'again.course.json'));
+  await until(async () => (await listed(page))[0] === 'New title');
+  assert.equal((await storedCourses(page)).length, 1);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("courses page shows the engine's message for a bad file", async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`);
+  await page.setInputFiles('#file', courseFile('not json at all', 'bad.json'));
+  await until(async () => (await status(page)).trim() !== '');
+  assert.equal(await status(page), "That file isn't valid JSON.");
+  assert.deepEqual(await listed(page), []);
+  assert.equal(await read(page, COURSE_KEY), null);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page skips an unreadable stored course, says so and writes it back untouched', async () => {
+  const bad = { format: 'playgrounds-course', version: 1, id: 'x', title: 'Bad', steps: [] };
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, seedCourses([mkCourse('course-a', 'Alpha'), bad]));
+  assert.deepEqual(await listed(page), ['Alpha']);
+  assert.equal(await notice(page), '1 stored course could not be read and was left as it is.');
+  await page.setInputFiles('#file', courseFile(mkCourse('course-b', 'Beta')));
+  await until(async () => (await listed(page)).length === 2);
+  await page.click('#list li:has(.title:text-is("Alpha")) button.remove');
+  await until(async () => (await listed(page)).length === 1);
+  assert.deepEqual(await storedCourses(page), [bad, mkCourse('course-b', 'Beta')]);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page leaves an unreadable or unknown stored key alone', async () => {
+  const hash = await linkHash(mkCourse('course-b'));
+  const seeds = ['{"v":2,"courses":[]}', 'not json', '{"v":1,"courses":"x"}', '[]'];
+  const refused = 'The stored courses could not be read, so this page will not change them.';
+  for (const [i, seed] of seeds.entries()) {
+    const { ctx, page, errors } = await open(`${base}/courses/${i === 0 ? hash : ''}`, {}, seedKey(COURSE_KEY, seed));
+    await until(async () => (await notice(page)).trim() !== '');
+    assert.equal(await notice(page), refused, seed);
+    if (i === 0) {
+      await page.waitForTimeout(400);
+      assert.equal(await page.evaluate(() => location.hash), hash, 'a refused link keeps its hash');
+      assert.deepEqual(await listed(page), [], 'the link is refused');
+    }
+    await page.setInputFiles('#file', courseFile(mkCourse('course-a')));
+    await page.waitForTimeout(400);
+    assert.equal((await status(page)).trim(), '', 'the sentence is not repeated in the status region');
+    assert.equal((await page.textContent('body')).split(refused).length - 1, 1, 'the sentence shows once');
+    assert.ok(await page.isHidden('#empty'), 'no empty-list text beside the unreadable notice');
+    assert.deepEqual(await listed(page), [], seed);
+    assert.equal(await read(page, COURSE_KEY), seed, seed);
+    assert.deepEqual(errors, [], seed);
+    await ctx.close();
+  }
+});
+
+test('courses page keeps courses for this session when storage is full or blocked', async () => {
+  const full = c => c.addInitScript(() => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
+  const blocked = c => c.addInitScript(() => { Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } }); });
+  for (const [name, prep] of [['full', full], ['blocked', blocked]]) {
+    const { ctx, page, errors } = await open(`${base}/courses/`, {}, prep);
+    await page.setInputFiles('#file', courseFile(mkCourse('course-a', 'Alpha')));
+    await until(async () => (await listed(page)).length === 1);
+    assert.equal(await status(page), 'Added "Alpha".', name);
+    assert.match(await notice(page), /this session only/, name);
+    assert.match(await page.textContent('.keep'), /stored in this browser/, name);
+    assert.deepEqual(errors, [], name);
+    await ctx.close();
+  }
+});
+
+const EXAMPLE_COURSE = {
+  format: 'playgrounds-course',
+  version: 1,
+  id: 'new-teammate',
+  title: 'New teammate path',
+  note: 'Start here.',
+  steps: [
+    { quest: 'shell-quest', chapters: '1-8' },
+    { quest: 'ds-quest', chapters: '1', missions: '1-4' },
+    { quest: 'ds-quest', chapters: '2', missions: '2' },
+    { quest: 'ds-quest', chapters: '3', missions: '1' },
+    { quest: 'ds-quest', chapters: '3', missions: '3' },
+    { quest: 'ds-quest', chapters: '4', missions: '1-2' },
+    { quest: 'script-quest' },
+    { quest: 'typescript-quest' },
+  ],
+};
+// Shell 0.0-7.6 (59 missions), DS 0.0, 0.1, 0.4, 1.1, 2.0, and Script keys that mix both separators: 65 done of 348.
+const seedSaves = c => c.addInitScript(() => {
+  const shell = {};
+  [8, 7, 7, 7, 7, 7, 9, 7].forEach((n, ch) => { for (let m = 0; m < n; m++) shell[ch + '.' + m] = true; });
+  const done = o => JSON.stringify({ done: o });
+  localStorage.setItem('shell-quest-v1', done(shell));
+  localStorage.setItem('ds-quest-v1', done({ '0.0': true, '0.1': true, '0.4': true, '1.1': true, '2.0': true }));
+  localStorage.setItem('script-quest-v1', done({ '0-0': true, '0-1': true, '0.2': true }));
+});
+const withCourse = (course, ...more) => async c => { await seedCourses([course])(c); for (const m of more) await m(c); };
+const stepsOf = page => page.$$eval('#view ol.steps > li', l => l.map(li => ({
+  text: li.textContent,
+  label: li.querySelector('.label').textContent,
+  skip: li.querySelector('.skip')?.textContent ?? null,
+  href: li.querySelector('a.open')?.getAttribute('href') ?? null,
+  count: li.querySelector('.count')?.textContent ?? null,
+})));
+const SKIP = n => `${n} earlier missions of this quest are not in this course. Later missions may use words those teach.`;
+
+test('courses page shows 65 of 348 with the Continue and Open links', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(EXAMPLE_COURSE, seedSaves));
+  await page.waitForSelector('#view ol.steps > li');
+  assert.equal(await page.textContent('#view h2'), 'New teammate path');
+  assert.equal(await page.textContent('#view .note'), 'Start here.');
+  assert.equal(await page.textContent('#view .overall'), '65 of 348 missions done');
+  assert.equal(await page.getAttribute('#view [role=progressbar]', 'aria-valuenow'), '65');
+  assert.equal(await page.getAttribute('#view [role=progressbar]', 'aria-valuemax'), '348');
+  const steps = await stepsOf(page);
+  assert.equal(steps.length, 8);
+  assert.deepEqual(steps.map(s => s.skip), [null, null, SKIP(2), SKIP(4), SKIP(5), SKIP(5), null, null]);
+  assert.equal(steps[0].count, '59 of 59 done');
+  assert.equal(steps[1].count, '2 of 4 done');
+  assert.match(steps[0].label, / · chapters 1-8$/);
+  assert.match(steps[1].label, / · chapter 1, missions 1-4$/);
+  assert.match(steps[2].label, / · chapter 2, mission 2$/);
+  assert.match(steps[0].href, /^\.\.\/programming\/shell-quest\/#at=1\.1$/);
+  assert.match(steps[1].href, /^\.\.\/programming\/ds-quest\/#at=1\.3$/);
+  assert.ok(steps.every(s => s.href.startsWith('../programming/')));
+  assert.match(await page.getAttribute('#continue', 'href'), /^\.\.\/programming\/ds-quest\/#at=1\.3$/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page shows a finished step and a finished course without Continue', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(mkCourse('done-course'), seedSaves));
+  await page.waitForSelector('#view ol.steps > li');
+  assert.equal(await page.$('#continue'), null);
+  assert.equal(await page.textContent('#view .finished'), 'You have finished this course.');
+  assert.equal(await page.textContent('#view ol.steps > li .mark'), '✓ Done');
+  assert.match(await page.getAttribute('#view a.open', 'href'), /^\.\.\/programming\/shell-quest\/#at=1\.1$/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page shows a finished step next to an unfinished one and Continue points at the next step', async () => {
+  const course = { ...mkCourse('mixed-course', 'Mixed'), steps: [{ quest: 'shell-quest', chapters: '1' }, { quest: 'ds-quest', chapters: '1', missions: '1-4' }] };
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(course, seedSaves));
+  await page.waitForSelector('#view ol.steps > li');
+  const marks = await page.$$eval('#view ol.steps > li', l => l.map(li => li.querySelector('.mark')?.textContent ?? null));
+  assert.deepEqual(marks, ['✓ Done', null]);
+  const steps = await stepsOf(page);
+  assert.equal(steps[0].count, '8 of 8 done');
+  assert.equal(steps[1].count, '2 of 4 done');
+  assert.equal(await page.$('#view .finished'), null, 'the course is not finished');
+  assert.equal(await page.getAttribute('#continue', 'href'), '../programming/ds-quest/#at=1.3');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page tabs through every control in order with a visible focus outline', async () => {
+  const course = { ...mkCourse('focus-course', 'Focus'), steps: [{ quest: 'shell-quest', chapters: '1' }, { quest: 'ds-quest', chapters: '1', missions: '1-4' }] };
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(course, seedSaves));
+  await page.waitForSelector('#view ol.steps > li');
+  await page.focus('#file');
+  const stops = [];
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press('Tab');
+    stops.push(await page.evaluate(() => {
+      const e = document.activeElement, s = getComputedStyle(e);
+      return { name: e.getAttribute('aria-label') || e.id || e.textContent.trim(), outline: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 };
+    }));
+  }
+  const names = stops.map(s => s.name);
+  assert.deepEqual(names.slice(0, 2), ['View Focus', 'Remove Focus']);
+  assert.equal(names[2], 'continue');
+  assert.ok(names[3].startsWith('Open ') && names[4].startsWith('Open '), names.join(' | '));
+  assert.deepEqual(names.slice(5), ['download', 'copy-link', 'link']);
+  assert.ok(stops.every(s => s.outline), 'every stop shows an outline: ' + JSON.stringify(stops));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page list of 10 courses does not overflow at 390px', async () => {
+  const ten = Array.from({ length: 10 }, (_, i) => mkCourse('course-' + String(i).padStart(2, '0'), 'A long course title number ' + i + ' ' + 'x'.repeat(40)));
+  const { ctx, page, errors } = await open(`${base}/courses/`, { viewport: { width: 390, height: 844 } }, seedCourses(ten));
+  await page.waitForSelector('#view ol.steps > li');
+  assert.equal((await listed(page)).length, 10);
+  assert.equal(await overflow(page), false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page shows markup in a title and note as text', async () => {
+  const course = { ...mkCourse('markup-course'), title: '<img src=x onerror=alert(1)>', note: '<b>bold</b><img src=x onerror=alert(2)>' };
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(course));
+  await page.waitForSelector('#view h2');
+  assert.equal(await page.textContent('#view h2'), course.title);
+  assert.equal(await page.textContent('#view .note'), course.note);
+  assert.equal(await page.$$eval('#view img, #view b, #list img, #list b', e => e.length), 0);
+  assert.deepEqual(await listed(page), [course.title]);
+  await page.waitForTimeout(300);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page marks an unavailable step and leaves it out of the total', async () => {
+  const course = { ...EXAMPLE_COURSE, steps: [...EXAMPLE_COURSE.steps, { quest: 'ds-quest', chapters: '7' }, { quest: 'unknown-quest' }] };
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(course, seedSaves));
+  await page.waitForSelector('#view ol.steps > li');
+  const steps = await stepsOf(page);
+  assert.equal(steps.length, 10);
+  for (const s of steps.slice(8)) {
+    assert.match(s.text, /not available in this version/);
+    assert.equal(s.href, null);
+  }
+  assert.match(steps[8].text, /chapter 7/);
+  assert.match(steps[9].text, /unknown-quest/);
+  assert.equal(await page.textContent('#view .overall'), '65 of 348 missions done');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page does not overflow at 390px with a course loaded', async () => {
+  const course = { ...EXAMPLE_COURSE, title: 'T'.repeat(80), note: 'n'.repeat(300), steps: [...EXAMPLE_COURSE.steps, { quest: 'q'.repeat(60) }] };
+  const { ctx, page, errors } = await open(`${base}/courses/`, { viewport: { width: 390, height: 844 } }, withCourse(course, seedSaves));
+  await page.waitForSelector('#view ol.steps > li');
+  await page.click('#copy-link');
+  await until(async () => (await page.inputValue('#link')) !== '');
+  assert.equal(await overflow(page), false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page downloads the file and fills the link field with the warning on localhost', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(EXAMPLE_COURSE));
+  await page.waitForSelector('#download');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
+  assert.equal(dl.suggestedFilename(), 'new-teammate.course.json');
+  assert.deepEqual(JSON.parse(fs.readFileSync(await dl.path(), 'utf8')), EXAMPLE_COURSE);
+  await page.click('#copy-link');
+  await until(async () => (await page.inputValue('#link')) !== '');
+  assert.ok((await page.inputValue('#link')).startsWith(`${base}/courses/#course=`));
+  assert.equal(await page.getAttribute('#link', 'readonly'), '');
+  assert.match(await page.textContent('#link-warn'), /works only on this computer/);
+  assert.equal((await page.textContent('#link-long')).trim(), '');
+  await page.waitForTimeout(300);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page warns when the link is too long', async () => {
+  const course = { ...mkCourse('long-course'), steps: Array.from({ length: 200 }, (_, i) => ({ quest: 'shell-quest', chapters: String(1 + (i % 19)) })) };
+  const noCompression = c => c.addInitScript(() => { delete window.CompressionStream; });
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(course, noCompression));
+  await page.waitForSelector('#copy-link');
+  await page.click('#copy-link');
+  await until(async () => (await page.inputValue('#link')) !== '');
+  assert.ok((await page.inputValue('#link')).length > await page.evaluate(() => Courses.LINK_WARN));
+  assert.equal(await page.textContent('#link-long'), 'Link too long, send the file instead.');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page on file: opens quests at index.html', async () => {
+  const { ctx, page, errors } = await open(`file://${ROOT}/courses/index.html`);
+  await page.setInputFiles('#file', courseFile(mkCourse('file-course')));
+  await page.waitForSelector('#view ol.steps > li');
+  assert.equal(await page.getAttribute('#view a.open', 'href'), '../programming/shell-quest/index.html#at=1.1');
+  assert.equal(await page.getAttribute('#continue', 'href'), '../programming/shell-quest/index.html#at=1.1');
+  await page.click('#copy-link');
+  await until(async () => (await page.inputValue('#link')) !== '');
+  assert.match(await page.textContent('#link-warn'), /works only on this computer/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses quest page requests no courses or catalog-names file', async () => {
+  const urls = [];
+  const prep = async c => { c.on('request', r => urls.push(r.url())); await seedSaves(c); };
+  const { ctx, page, errors } = await open(`${base}/programming/ds-quest/`, {}, prep);
+  await until(async () => (await page.$('a.nv-trophy[aria-label^="Trophy Room, level"]')) !== null);
+  assert.ok(urls.some(u => u.includes('shared/catalog.js')), 'the listener saw the late loads');
+  assert.deepEqual(urls.filter(u => u.includes('courses') || u.includes('catalog-names')), []);
   assert.deepEqual(errors, []);
   await ctx.close();
 });
