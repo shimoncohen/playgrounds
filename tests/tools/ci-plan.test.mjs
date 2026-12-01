@@ -67,3 +67,46 @@ test('the smoke skip pattern catches every way a quest names its tests, and noth
   for (const n of ['shell-quest loads cleanly', 'math hub loads cleanly', 'math-algebra: missions open their scene', 'math-arithmetic loads cleanly']) assert.match(n, re, n);
   for (const n of ['net-quest loads cleanly', 'landing page sums Math XP', 'theme button cycles auto, light, dark', 'mathematics']) assert.doesNotMatch(n, re, n);
 });
+
+const withCourses = { all: ['courses', 'cpp', 'ds', 'net', 'shell'], withTests: ['courses', 'cpp', 'net', 'shell'] };
+
+test('the courses folder and its test folder select courses', () => {
+  assert.deepEqual(scope(['courses/app.js']), ['courses']);
+  assert.deepEqual(scope(['tests/courses/x.test.mjs', 'courses/style.css']), ['courses']);
+  assert.deepEqual(scope(['courses/app.js', 'programming/net-quest/app.js']), ['courses', 'net']);
+});
+
+test('a courses change runs its engine tests and the catalog, and skips every quest smoke test', () => {
+  for (const f of ['courses/app.js', 'tests/courses/x.test.mjs']) {
+    const jobs = plan([f], withCourses);
+    assert.deepEqual(names(jobs), ['engine tests (courses, catalog)', 'browser smoke tests (courses)'], f);
+    assert.deepEqual(jobs[0].args, ['--test', 'tests/courses/*.test.mjs', 'tests/trophy/catalog.test.mjs'], f);
+    assert.deepEqual(jobs[1].args, ['--test-skip-pattern=^(cpp|ds|net|shell)[- ]', 'tests/smoke.mjs'], f);
+  }
+});
+
+test('a courses change without a tests/courses folder runs only the catalog check', () => {
+  const jobs = plan(['courses/app.js'], { ...withCourses, withTests: ['cpp', 'net', 'shell'] });
+  assert.deepEqual(names(jobs)[0], 'engine tests (catalog)');
+  assert.deepEqual(jobs[0].args, ['--test', 'tests/trophy/catalog.test.mjs']);
+});
+
+test('a quest change skips the courses smoke tests', () => {
+  const jobs = plan(['programming/net-quest/app.js'], withCourses);
+  assert.deepEqual(names(jobs), ['engine tests (net, catalog)', 'browser smoke tests (net)']);
+  assert.deepEqual(jobs[1].args, ['--test-skip-pattern=^(courses|cpp|ds|shell)[- ]', 'tests/smoke.mjs']);
+});
+
+test('the shell course patterns still work with courses listed', () => {
+  const jobs = plan(['programming/shell-quest/engine/interp.js'], withCourses);
+  assert.deepEqual(jobs[1].args, ['--test-skip-pattern=^(courses|cpp|ds|net)[- ]', '--test-skip-pattern=^shell-quest full course', 'tests/smoke.mjs']);
+  assert.deepEqual(jobs[2].args, ['--test-name-pattern=^shell-quest full course', 'tests/smoke.mjs']);
+  assert.deepEqual(names(plan(null, withCourses)), names(plan(null, repo)));
+});
+
+test('the quest skip pattern catches courses tests by their name and nothing else', () => {
+  const [skip] = plan(['programming/net-quest/app.js'], { all: ['courses', 'net'], withTests: [] }).at(-1).args;
+  const re = new RegExp(skip.replace('--test-skip-pattern=', ''));
+  for (const n of ['courses loads a course file', 'courses builder downloads the file']) assert.match(n, re, n);
+  for (const n of ['landing page lists Team courses', 'shell-quest full course', 'coursesX']) assert.doesNotMatch(n, re, n);
+});
