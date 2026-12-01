@@ -145,7 +145,7 @@ test('with all 348 done next is null', () => {
 });
 
 test('a course with no steps has total 0 and next null', () => {
-  assert.deepEqual(plain(C.progress(resolve(), store({}))), { done: 0, total: 0, steps: [], next: null });
+  assert.deepEqual(plain(C.progress(C.resolveCourse({ steps: [] }, CAT), store({}))), { done: 0, total: 0, steps: [], next: null });
 });
 
 test('progress reads only the used quests and never writes', () => {

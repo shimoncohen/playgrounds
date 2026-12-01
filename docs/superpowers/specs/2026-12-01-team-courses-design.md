@@ -161,7 +161,7 @@ The total is 348 missions. Step 1 stands in for "first 2 tiers" in the engine fi
 ```
 
 1. The parser accepts the example course. Engine test.
-2. The parser rejects, with a plain message each: text that is not JSON, a wrong `format`, a progress file, a `version` it does not know, wrong types, and any input over a cap (title, note, step count, file size). Engine test.
+2. The parser rejects, with a plain message each: text that is not JSON, a wrong `format`, a progress file, a `version` it does not know, wrong types, a course with no steps, and any input over a cap (title, note, step count, file size). Engine test.
 3. A step `{quest:"ds-quest", chapters:"7"}` (DS has 6 chapters) is kept, marked "not available in this version", and left out of the total, which stays 348. So is a step with an unknown quest. Engine test.
 4. The flat-number helper turns DS "1-4,7,10,12-14" into steps 2 to 6 of the example exactly. Engine test.
    - **Flat-number split rule.** A flat list of mission numbers becomes one step per unbroken run of missions inside one chapter. A run that crosses a chapter boundary splits at the boundary, and a gap in the numbers starts a new step.
@@ -222,12 +222,12 @@ A course file is JSON with `format: "playgrounds-course"` and `version: 1`. Numb
 - `{quest, chapters: "1-8"}` is a chapter range, frozen as written.
 - `{quest, chapters: "2", missions: "1-4,7"}` is a mission list inside one chapter. `missions` is allowed only with a single chapter.
 
-Top-level fields: `id` (lowercase letters, digits and hyphens, 3 to 40 characters), `title` (required), `note` (optional), `steps`. Unknown extra fields are ignored. Tiers and flat numbers are not in the file; the builder converts both into chapter steps when the author picks them. The caps are in Decision 13: file 64 KB, 200 steps, title 80 characters, note 500 characters, 10 stored courses.
+Top-level fields: `id` (lowercase letters, digits and hyphens, 3 to 40 characters), `title` (required), `note` (optional), `steps`. A course needs at least one step: a file with an empty list is rejected with "A course needs at least one step." Unknown extra fields are ignored. Tiers and flat numbers are not in the file; the builder converts both into chapter steps when the author picks them. The caps are in Decision 13: file 64 KB, 200 steps, title 80 characters, note 500 characters, 10 stored courses.
 
 Why pairs, not flat numbers: the repo only addresses a mission as quest, chapter, mission, and appended content never moves those (`AGENTS.md:43`).
 
 Validation has two levels:
-- **Structural** problems (wrong types, bad format or version, too long, bad id) reject the whole file.
+- **Structural** problems (wrong types, bad format or version, too long, bad id, a course with no steps) reject the whole file.
 - **Semantic** problems (unknown quest, out-of-range chapter or mission) keep the step and mark it "not available in this version", and leave it out of the total. That covers a course made on a newer deploy. It is a message, not silence, because `Trophies.questStats` skips out-of-range keys silently (`shared/trophies.js:32`).
 
 Versioning: `version` is an integer; the reader accepts 1 and says "made with a newer version" for anything higher. A received course whose `id` is already stored asks first (Decision 14).
@@ -303,7 +303,7 @@ A new top-level folder `courses/` (`index.html`, `app.js`, `style.css`), copied 
   - one chapter with mission checkboxes;
   - mission numbers counted across the quest ("1-4,7,10"), which the builder turns into chapter steps and shows before adding.
 
-  Reorder with up and down buttons (no drag-drop; the repo has none). Remove a step. Set title and note. Download the file. "Copy link" fills a read-only field and also tries the clipboard. The id is made from the title plus a short random suffix.
+  Reorder with up and down buttons (no drag-drop; the repo has none). Remove a step. Set title and note. A draft needs at least one step before Download and Copy link are enabled; until then the builder says to add a step first. Download the file. "Copy link" fills a read-only field and also tries the clipboard. The id is made from the title plus a short random suffix.
 
 **Entry point:** a `btn` link "Team courses" (`courses/`) after the Trophy Room button in the landing header (`index.html:20`). The same PR updates the pinned `a.btn` list (`tests/smoke.mjs:104-108`) and adds a 390px overflow check for the landing page. It is not a card, because the card test pins the card set (`tests/smoke.mjs:77-81`). It is not in quest headers, because they must stay on one row from 1280px (`tests/smoke.mjs:2806-2824`).
 
@@ -327,7 +327,7 @@ A new top-level folder `courses/` (`index.html`, `app.js`, `style.css`), copied 
 The site is static with no backend, and a grep of `index.html`, `shared/` and `trophy-room/` for `gtag`, `analytics`, `plausible` and `sentry` found no analytics code. This design adds none, so there are no dashboards, alerts or BI insights. The signals are what the user sees and what CI catches:
 
 - **Visible messages,** each with its own text and a test:
-  - parse errors (not JSON, wrong format, a progress file, newer version, over a cap);
+  - parse errors (not JSON, wrong format, a progress file, newer version, no steps, over a cap);
   - "not available in this version" on a step;
   - "this link needs a current browser";
   - "storage blocked or full: this session only";
