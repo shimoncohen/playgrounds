@@ -6212,6 +6212,7 @@ const mkCourse = (id, title = 'Course ' + id) => ({ format: 'playgrounds-course'
 const courseFile = (obj, name = obj.id + '.course.json') => { const f = path.join(tmp, name); fs.writeFileSync(f, typeof obj === 'string' ? obj : JSON.stringify(obj)); return f; };
 // Seeds once per context, so a reload keeps what the page wrote.
 const seedKey = (key, value) => c => c.addInitScript(([k, v]) => { if (!localStorage.getItem('seeded-' + k)) { localStorage.setItem('seeded-' + k, '1'); localStorage.setItem(k, v); } }, [key, value]);
+const bad = { format: 'playgrounds-course', version: 1, id: 'x', title: 'Bad', steps: [] };
 const seedCourses = list => seedKey(COURSE_KEY, JSON.stringify({ v: 1, courses: list }));
 const storedCourses = async page => JSON.parse(await read(page, COURSE_KEY)).courses;
 const listed = page => page.$$eval('#list li', l => l.map(x => x.querySelector('.title').textContent));
@@ -6349,8 +6350,22 @@ test("courses page shows the engine's message for a bad file", async () => {
   await ctx.close();
 });
 
+test("courses page shows the engine's message for a bad link", async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/#course=zzzz`);
+  await until(async () => (await status(page)).trim() !== '');
+  assert.equal(await status(page), "That isn't a team course link.");
+  assert.deepEqual(await listed(page), []);
+  assert.equal(await read(page, COURSE_KEY), null);
+  await page.evaluate(() => { location.hash = '#course=z.____'; });
+  await until(async () => (await status(page)) !== "That isn't a team course link.");
+  assert.equal(await status(page), 'That link is damaged or incomplete.');
+  assert.deepEqual(await listed(page), []);
+  assert.equal(await read(page, COURSE_KEY), null);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test('courses page skips an unreadable stored course, says so and writes it back untouched', async () => {
-  const bad = { format: 'playgrounds-course', version: 1, id: 'x', title: 'Bad', steps: [] };
   const { ctx, page, errors } = await open(`${base}/courses/`, {}, seedCourses([mkCourse('course-a', 'Alpha'), bad]));
   assert.deepEqual(await listed(page), ['Alpha']);
   assert.equal(await notice(page), '1 stored course could not be read and was left as it is.');
@@ -6361,6 +6376,36 @@ test('courses page skips an unreadable stored course, says so and writes it back
   assert.deepEqual(await storedCourses(page), [bad, mkCourse('course-b', 'Beta')]);
   assert.deepEqual(errors, []);
   await ctx.close();
+});
+
+test('courses page does not count unreadable stored courses toward the 10-course limit', async () => {
+  const valid = n => Array.from({ length: n }, (_, i) => mkCourse('course-' + String(i).padStart(2, '0')));
+  const skipped = '1 stored course could not be read and was left as it is.';
+  {
+    const { ctx, page, errors } = await open(`${base}/courses/`, {}, seedCourses([...valid(9), bad]));
+    assert.equal(await notice(page), skipped);
+    await page.setInputFiles('#file', courseFile(mkCourse('one-more')));
+    await until(async () => (await listed(page)).length === 10);
+    assert.equal(await status(page), 'Added "Course one-more".');
+    const stored = await storedCourses(page);
+    assert.equal(stored.length, 11);
+    assert.deepEqual(stored.filter(c => c.id === 'x'), [bad]);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+  {
+    const { ctx, page, errors } = await open(`${base}/courses/`, {}, seedCourses([...valid(10), bad]));
+    const raw = await read(page, COURSE_KEY);
+    await page.setInputFiles('#file', courseFile(mkCourse('one-more')));
+    await until(async () => (await status(page)).includes('You have 10 courses'));
+    assert.equal(await status(page), 'You have 10 courses. Remove one to add this.');
+    assert.equal(await read(page, COURSE_KEY), raw);
+    assert.deepEqual((await storedCourses(page)).filter(c => c.id === 'x'), [bad]);
+    assert.equal((await listed(page)).length, 10);
+    assert.equal(await notice(page), skipped);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
 });
 
 test('courses page leaves an unreadable or unknown stored key alone', async () => {
