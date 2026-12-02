@@ -296,5 +296,7 @@ function renderFooter(){
   <span>${FACTS.map(f=>`<a href="${esc(f.docUrl)}" target="_blank" rel="noopener noreferrer">${esc(f.id)}</a>`).join(' · ')}</span>`;
 }
 
+{const m=/^#at=(\d+)\.(\d+)$/.exec(location.hash),c=m&&Number(m[1]),n=m&&Number(m[2]);
+if(m&&c>=1&&c<=CH.length&&n>=1&&n<=CH[c-1].missions.length){S.ch=c-1;S.mi=n-1;S.tab='quest';save();try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}}
 setPane('mission');renderXP();renderChapters();renderMission();startSession();showTab(S.tab);renderFooter();
 })();
