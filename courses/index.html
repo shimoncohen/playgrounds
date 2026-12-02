@@ -23,6 +23,11 @@
 </header>
 
 <main>
+<div class="tabs">
+  <button type="button" id="tab-courses" aria-pressed="true" aria-controls="panel-courses">My courses</button>
+  <button type="button" id="tab-build" aria-pressed="false" aria-controls="builder">Build a course</button>
+</div>
+<div id="panel-courses">
 <section class="box">
   <label class="pick">Load a course file <input type="file" id="file" accept=".json,application/json"></label>
   <p id="notice" class="notice"></p>
@@ -31,11 +36,21 @@
   <p id="empty" class="muted">No courses yet. Load a course file, or open a course link.</p>
 </section>
 <section id="view" class="box view" hidden></section>
+</div>
+<section id="builder" class="box builder" hidden>
+  <div id="b-pick"></div>
+  <p id="b-status" class="bstatus" role="status"></p>
+  <h2>Your course</h2>
+  <ol id="b-steps" class="steps"></ol>
+  <div id="b-meta"></div>
+  <div id="b-share"></div>
+</section>
 <p class="note keep"><b>Courses are stored in this browser.</b> Clearing site data erases them, so keep the course file.</p>
 </main>
 </div>
 <script src="../shared/settings.js"></script>
 <script src="../shared/catalog.js"></script>
+<script src="../shared/catalog-names.js"></script>
 <script src="../shared/trophies.js"></script>
 <script src="../shared/courses.js"></script>
 <script src="app.js"></script>

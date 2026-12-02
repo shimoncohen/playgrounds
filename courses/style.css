@@ -28,3 +28,19 @@ main{max-width:640px;margin:28px auto 0}
 .warn{margin:6px 0 0;font-size:14px}
 .warn:empty{display:none}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:16px}
+.tabs button{font:inherit;font-weight:700;cursor:pointer;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:none;color:var(--ink)}
+.tabs button[aria-pressed=true]{background:var(--surface);border-color:var(--accent)}
+.tabs button:focus-visible,.builder button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.builder [hidden]{display:none}
+.builder h2{margin:18px 0 0;font-size:18px}
+.builder .field{display:flex;flex-direction:column;gap:4px;margin-top:12px;max-width:100%}
+.builder .field label{font-weight:700}
+.builder select,.builder input[type=text],.builder textarea{font:inherit;max-width:100%;box-sizing:border-box}
+.builder textarea{width:100%}
+.builder .check{display:inline-block;margin:6px 12px 0 0}
+.builder .preview{margin:8px 0 0;padding-left:20px;overflow-wrap:anywhere}
+.builder #b-add{margin-top:14px;font:inherit;cursor:pointer}
+.bstatus{margin:12px 0 0;overflow-wrap:anywhere}
+.builder .rowbtns{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.builder .rowbtns button{font:inherit;cursor:pointer}

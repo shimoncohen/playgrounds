@@ -6662,6 +6662,367 @@ test('courses quest page requests no courses or catalog-names file', async () =>
   await ctx.close();
 });
 
+const bsteps = page => page.$$eval('#b-steps > li .label', l => l.map(x => x.textContent));
+const bstatus = page => page.textContent('#b-status');
+const inDraft = page => page.evaluate(() => { const a = document.activeElement; return a.id === 'b-add' || !!a.closest('#b-steps'); });
+async function bAdd(page, quest, kind, fill = async () => {}) {
+  await page.selectOption('#b-quest', quest);
+  await page.selectOption('#b-kind', kind);
+  await fill();
+  await page.click('#b-add');
+}
+const OPEN_BUILDER = async () => {
+  const o = await open(`${base}/courses/`);
+  await o.page.click('#tab-build');
+  return o;
+};
+
+test('courses builder offers tiers only for the four tiered quests and names every chapter', async () => {
+  const { ctx, page, errors } = await OPEN_BUILDER();
+  const keys = await page.$$eval('#b-quest option', o => o.map(x => x.value));
+  assert.equal(keys.length, 10);
+  assert.deepEqual(keys, await page.evaluate(() => Catalog.QUESTS.filter(q => q.subject === 'programming').map(q => q.key)));
+  const tiered = ['shell-quest-v1', 'typescript-quest-v1', 'script-quest-v1', 'harbor-quest-v1'];
+  for (const key of keys) {
+    await page.selectOption('#b-quest', key);
+    const kinds = await page.$$eval('#b-kind option', o => o.map(x => x.value));
+    assert.equal(kinds.includes('tier'), tiered.includes(key), key);
+    const want = await page.evaluate(k => CatalogNames.chapters[k].map((n, i) => (i + 1) + ' · ' + n), key);
+    assert.equal(want.length, await page.evaluate(k => Catalog.QUESTS.find(q => q.key === k).missions.length, key), key);
+    for (const sel of ['#b-ch', '#b-ch-from', '#b-ch-to']) {
+      assert.deepEqual(await page.$$eval(sel + ' option', o => o.map(x => x.textContent)), want, key + ' ' + sel);
+    }
+  }
+  await page.selectOption('#b-quest', 'typescript-quest-v1');
+  assert.equal(await page.$eval('#b-ch option:nth-child(15)', o => o.textContent), '15 · `tsconfig` and strict mode');
+  await page.selectOption('#b-quest', 'shell-quest-v1');
+  for (const sel of ['#b-tier-from', '#b-tier-to']) {
+    assert.deepEqual(await page.$$eval(sel + ' option', o => o.map(x => x.textContent)), ['Beginner', 'Intermediate', 'Advanced', 'Expert']);
+  }
+  await page.selectOption('#b-quest', 'harbor-quest-v1');
+  for (const sel of ['#b-tier-from', '#b-tier-to']) {
+    assert.deepEqual(await page.$$eval(sel + ' option', o => o.map(x => x.textContent)), ['Beginner']);
+  }
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses builder adds every kind of step, reorders and removes', async () => {
+  const { ctx, page, errors } = await OPEN_BUILDER();
+  await bAdd(page, 'script-quest-v1', 'whole');
+  await bAdd(page, 'shell-quest-v1', 'tier', async () => {
+    await page.selectOption('#b-tier-from', 'beginner');
+    await page.selectOption('#b-tier-to', 'intermediate');
+  });
+  await bAdd(page, 'ds-quest-v1', 'chapters', async () => {
+    await page.selectOption('#b-ch-from', '2');
+    await page.selectOption('#b-ch-to', '4');
+  });
+  await bAdd(page, 'ds-quest-v1', 'chapters', async () => {
+    await page.selectOption('#b-ch-from', '3');
+    await page.selectOption('#b-ch-to', '3');
+  });
+  await bAdd(page, 'shell-quest-v1', 'missions', async () => {
+    await page.selectOption('#b-ch', '3');
+    for (const m of [1, 2, 3, 5]) await page.check(`#b-missions input[value="${m}"]`);
+  });
+  assert.deepEqual(await bsteps(page), [
+    'Script Quest',
+    'Shell Quest · chapters 1-11',
+    'Data Structures Quest · chapters 2-4',
+    'Data Structures Quest · chapter 3',
+    'Shell Quest · chapter 3, missions 1-3,5',
+  ]);
+
+  await page.selectOption('#b-quest', 'ds-quest-v1');
+  await page.selectOption('#b-kind', 'flat');
+  await page.fill('#b-flat', '1-4,7');
+  assert.deepEqual(await page.$$eval('#b-flat-preview li', l => l.map(x => x.textContent)), ['Data Structures Quest · chapter 1, missions 1-4', 'Data Structures Quest · chapter 2, mission 2']);
+  assert.equal((await bsteps(page)).length, 5, 'the preview adds nothing');
+  await page.click('#b-add');
+  const all = await bsteps(page);
+  assert.equal(all.length, 7);
+  assert.deepEqual(all.slice(5), ['Data Structures Quest · chapter 1, missions 1-4', 'Data Structures Quest · chapter 2, mission 2']);
+
+  assert.equal(await page.isDisabled('#b-steps > li:first-child .up'), true);
+  assert.equal(await page.isDisabled('#b-steps > li:last-child .down'), true);
+  assert.equal(await page.isDisabled('#b-steps > li:nth-child(2) .up'), false);
+  await page.click('#b-steps > li:nth-child(2) .up');
+  assert.deepEqual((await bsteps(page)).slice(0, 2), [all[1], all[0]]);
+  assert.ok(await inDraft(page), 'focus stays in the draft after Up');
+  await page.click('#b-steps > li:nth-child(1) .down');
+  assert.deepEqual(await bsteps(page), all);
+  assert.ok(await inDraft(page), 'focus stays in the draft after Down');
+  assert.match(await page.getAttribute('#b-steps > li:nth-child(3) .rm', 'aria-label'), /Data Structures Quest · chapters 2-4/);
+
+  await page.click('#b-steps > li:nth-child(3) .rm');
+  assert.deepEqual(await bsteps(page), all.filter((_, i) => i !== 2));
+  assert.ok(await inDraft(page), 'focus stays in the draft after Remove');
+  assert.equal(await page.evaluate(() => document.activeElement.classList.contains('rm')), true, 'focus moves to a neighbouring Remove button');
+  for (let n = 6; n > 0; n--) {
+    await page.click('#b-steps > li:last-child .rm');
+    assert.ok(await inDraft(page), 'focus stays in the draft after Remove');
+  }
+  assert.deepEqual(await bsteps(page), []);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'b-add');
+  await bAdd(page, 'shell-quest-v1', 'chapters', async () => {
+    await page.selectOption('#b-ch-from', '1');
+    await page.selectOption('#b-ch-to', '19');
+  });
+  assert.deepEqual(await bsteps(page), ['Shell Quest · chapters 1-19']);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses builder refuses bad input, an empty title and a step past the step limit with a message', async () => {
+  const { ctx, page, errors } = await OPEN_BUILDER();
+  const refused = async (text) => {
+    assert.equal(await bstatus(page), text);
+    assert.deepEqual(await bsteps(page), []);
+    assert.equal(await status(page), '', 'the learner status stays empty');
+  };
+  await bAdd(page, 'shell-quest-v1', 'tier', async () => {
+    await page.selectOption('#b-tier-from', 'intermediate');
+    await page.selectOption('#b-tier-to', 'beginner');
+  });
+  await refused('The last tier comes before the first tier.');
+  await bAdd(page, 'shell-quest-v1', 'chapters', async () => {
+    await page.selectOption('#b-ch-from', '5');
+    await page.selectOption('#b-ch-to', '2');
+  });
+  await refused('The last chapter comes before the first chapter.');
+  for (const text of ['', 'abc', '0', '1-']) {
+    await bAdd(page, 'ds-quest-v1', 'flat', async () => { await page.fill('#b-flat', text); });
+    await refused('Mission numbers look like 1-4,7,10.');
+  }
+  await bAdd(page, 'ds-quest-v1', 'flat', async () => { await page.fill('#b-flat', '27'); });
+  await refused('Mission 27 is past the end of this quest (it has 26).');
+  await bAdd(page, 'shell-quest-v1', 'missions', async () => {
+    await page.selectOption('#b-ch', '2');
+    for (const m of await page.$$('#b-missions input:checked')) await m.uncheck();
+  });
+  await refused('Check at least one mission.');
+
+  const odd = await page.evaluate(() => Array.from({ length: 83 }, (_, i) => 2 * i + 1).join(','));
+  const limit = await page.evaluate(() => Courses.LIMITS.steps);
+  await bAdd(page, 'script-quest-v1', 'flat', async () => { await page.fill('#b-flat', odd); });
+  await bAdd(page, 'script-quest-v1', 'flat', async () => { await page.fill('#b-flat', odd); });
+  assert.equal((await bsteps(page)).length, 166);
+  await page.click('#b-add');
+  assert.equal(await bstatus(page), `A course can have at most ${limit} steps.`);
+  assert.equal((await bsteps(page)).length, 166, 'the refused add changes nothing');
+  assert.equal(await status(page), '');
+
+  const NO_TITLE = 'The course needs a title.';
+  let downloads = 0;
+  page.on('download', () => { downloads++; });
+  await page.click('#b-download');
+  await until(async () => (await bstatus(page)) === NO_TITLE);
+  await page.$eval('#b-status', e => { e.textContent = ''; });
+  await page.click('#b-copy-link');
+  await until(async () => (await bstatus(page)) === NO_TITLE);
+  await page.waitForTimeout(300);
+  assert.equal(downloads, 0);
+  assert.equal(await page.inputValue('#b-link'), '');
+  assert.equal(await status(page), '');
+  await page.fill('#b-title', 'Titled');
+  assert.equal(await bstatus(page), '', 'a new title clears the old message');
+  await page.$eval('#b-status', e => { e.textContent = 'old message'; });
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#b-download')]);
+  assert.match(dl.suggestedFilename(), /^titled-[a-z0-9]{4}\.course\.json$/);
+  assert.equal(await bstatus(page), '', 'a saved file clears the message');
+  await page.$eval('#b-status', e => { e.textContent = 'old message'; });
+  await page.click('#b-copy-link');
+  await until(async () => (await page.inputValue('#b-link')) !== '');
+  assert.equal(await bstatus(page), '', 'a made link clears the message');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+async function bReady(page, title = 'Share me', quest = 'shell-quest-v1') {
+  await bAdd(page, quest, 'whole');
+  await page.fill('#b-title', title);
+}
+
+test('courses builder keeps Download and Copy link disabled until a step exists', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(mkCourse('stored-course')));
+  await page.waitForSelector('#download');
+  await page.click('#tab-build');
+  const dupes = () => page.evaluate(() => {
+    const ids = [...document.querySelectorAll('[id]')].map(e => e.id);
+    return ids.filter((id, i) => ids.indexOf(id) !== i);
+  });
+  const off = () => page.evaluate(() => ['b-download', 'b-copy-link'].map(id => document.getElementById(id).disabled));
+  assert.deepEqual(await off(), [true, true]);
+  assert.equal(await page.textContent('#b-hint'), 'Add a step first.');
+  assert.deepEqual(await dupes(), []);
+  await bAdd(page, 'shell-quest-v1', 'whole');
+  assert.deepEqual(await off(), [false, false]);
+  assert.equal(await page.$('#b-hint'), null);
+  assert.deepEqual(await dupes(), []);
+  await page.click('#b-steps > li .rm');
+  assert.deepEqual(await off(), [true, true]);
+  assert.equal(await page.textContent('#b-hint'), 'Add a step first.');
+  assert.equal(await page.isDisabled('#download'), false);
+  assert.equal(await page.isDisabled('#copy-link'), false);
+  await page.click('#tab-courses');
+  await page.$eval('#status', e => { e.textContent = 'keep me'; });
+  await Promise.all([page.waitForEvent('download'), page.click('#download')]);
+  await page.click('#copy-link');
+  await until(async () => (await page.inputValue('#link')) !== '');
+  assert.equal(await page.textContent('#status'), 'keep me');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses builder carries markup in a title and note as text through the file and the learner tab', async () => {
+  const { ctx, page, errors } = await OPEN_BUILDER();
+  const TITLE = '<img src=x onerror=alert(1)>', NOTE = '<b>x</b>';
+  await bReady(page, TITLE);
+  await page.$eval('#b-status', e => { e.textContent = 'old message'; });
+  await bAdd(page, 'script-quest-v1', 'whole');
+  assert.equal(await bstatus(page), '', 'an added step clears the message');
+  await page.$eval('#b-status', e => { e.textContent = 'old message'; });
+  await page.fill('#b-note', NOTE);
+  assert.equal(await bstatus(page), '', 'a note edit clears the message');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#b-download')]);
+  const file = path.join(tmp, 'markup.course.json');
+  await dl.saveAs(file);
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(saved.title, TITLE);
+  assert.equal(saved.note, NOTE);
+  assert.equal(await page.$('#b-steps img, #b-steps b'), null);
+  const idFor = async title => {
+    await page.fill('#b-title', title);
+    const [d] = await Promise.all([page.waitForEvent('download'), page.click('#b-download')]);
+    return JSON.parse(fs.readFileSync(await d.path(), 'utf8')).id;
+  };
+  assert.match(await idFor('!!!'), /^course-[a-z0-9]{4}$/);
+  const long = await idFor('abcdefghi '.repeat(6));
+  assert.match(long, /^[a-z0-9]+(-[a-z0-9]+)*-[a-z0-9]{4}$/);
+  assert.ok(long.length <= 35 && long.length >= 3, long);
+  assert.doesNotMatch(long, /--/);
+  await page.fill('#b-title', TITLE);
+  await page.click('#tab-courses');
+  await page.setInputFiles('#file', file);
+  await page.waitForSelector('#view h2');
+  assert.equal(await page.textContent('#view h2'), TITLE);
+  assert.equal(await page.textContent('#view .note'), NOTE);
+  assert.equal(await page.$('#view img, #view b'), null);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses builder warns when the link is too long and still offers the file', async () => {
+  const noCompression = c => c.addInitScript(() => { delete window.CompressionStream; });
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, noCompression);
+  await page.click('#tab-build');
+  const odd = Array.from({ length: 69 }, (_, i) => 2 * i + 1).join(',');
+  await bAdd(page, 'shell-quest-v1', 'flat', async () => { await page.fill('#b-flat', odd); });
+  assert.equal((await bsteps(page)).length, 69);
+  await page.fill('#b-title', 'Long one');
+  await page.click('#b-copy-link');
+  await until(async () => (await page.inputValue('#b-link')) !== '');
+  assert.ok((await page.inputValue('#b-link')).length > await page.evaluate(() => Courses.LINK_WARN));
+  assert.equal(await page.textContent('#b-link-long'), 'Link too long, send the file instead.');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#b-download')]);
+  assert.equal(JSON.parse(fs.readFileSync(await dl.path(), 'utf8')).steps.length, 69);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses builder on file: fills the link and shows the warning', async () => {
+  const { ctx, page, errors } = await open(`file://${ROOT}/courses/index.html`);
+  await page.click('#tab-build');
+  await bReady(page);
+  await page.click('#b-copy-link');
+  await until(async () => (await page.inputValue('#b-link')) !== '');
+  assert.match(await page.textContent('#b-link-warn'), /works only on this computer/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses builder never writes storage or a quest save', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, seedSaves);
+  const snap = () => page.evaluate(() => Object.fromEntries(Object.keys(localStorage).sort().map(k => [k, localStorage.getItem(k)])));
+  const before = await snap();
+  assert.ok(before['shell-quest-v1'] && before['ds-quest-v1']);
+  await page.click('#tab-build');
+  await bReady(page);
+  await Promise.all([page.waitForEvent('download'), page.click('#b-download')]);
+  await page.click('#b-copy-link');
+  await until(async () => (await page.inputValue('#b-link')) !== '');
+  assert.deepEqual(await snap(), before);
+  assert.equal(await read(page, COURSE_KEY), null);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses builder builds the example course and loads the file and the link on the learner tab', async () => {
+  const { ctx, page, errors } = await OPEN_BUILDER();
+  const dialogs = [];
+  page.on('dialog', d => dialogs.push(d.message()));
+  await bAdd(page, 'shell-quest-v1', 'tier', async () => {
+    await page.selectOption('#b-tier-from', 'beginner');
+    await page.selectOption('#b-tier-to', 'intermediate');
+  });
+  const range = await page.evaluate(() => { const t = CatalogNames.tiers['shell-quest-v1']; return t[0].first + '-' + t[1].last; });
+  assert.equal(range, '1-11');
+  assert.deepEqual(await bsteps(page), ['Shell Quest · chapters 1-11']);
+  await page.selectOption('#b-quest', 'ds-quest-v1');
+  await page.selectOption('#b-kind', 'flat');
+  await page.fill('#b-flat', '1-4,7,10,12-14');
+  assert.equal(await page.$$eval('#b-flat-preview li', l => l.length), 5);
+  await page.click('#b-add');
+  assert.equal((await bsteps(page)).length, 6);
+  await bAdd(page, 'script-quest-v1', 'whole');
+  await bAdd(page, 'typescript-quest-v1', 'whole');
+  await page.fill('#b-title', 'New teammate path');
+  await page.fill('#b-note', 'Start here.');
+  const want = [{ quest: 'shell-quest', chapters: '1-11' }, ...EXAMPLE_COURSE.steps.slice(1, 6), { quest: 'script-quest' }, { quest: 'typescript-quest' }];
+
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#b-download')]);
+  const file = path.join(tmp, 'builder-example.course.json');
+  await dl.saveAs(file);
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.match(saved.id, /^new-teammate-path-[a-z0-9]{4}$/);
+  assert.equal(dl.suggestedFilename(), saved.id + '.course.json');
+  assert.deepEqual(saved.steps, want);
+
+  await page.click('#b-copy-link');
+  await until(async () => (await page.inputValue('#b-link')) !== '');
+  const link = await page.inputValue('#b-link');
+  assert.ok(link.startsWith(`${base}/courses/#course=`), link);
+  assert.match(await page.textContent('#b-link-warn'), /works only on this computer/);
+  assert.equal(await page.textContent('#b-link-long'), '');
+  await page.setViewportSize({ width: 390, height: 800 });
+  assert.equal(await overflow(page), false, 'builder at 390px');
+
+  await page.click('#tab-courses');
+  await page.setInputFiles('#file', file);
+  await page.waitForSelector('#view ol.steps > li');
+  assert.deepEqual(await listed(page), ['New teammate path']);
+  assert.equal(await status(page), 'Added "New teammate path".');
+  assert.equal(await page.textContent('#view .overall'), '0 of 370 missions done');
+  const steps = await stepsOf(page);
+  assert.deepEqual(steps.map(s => s.count), ['0 of 81 done', '0 of 4 done', '0 of 1 done', '0 of 1 done', '0 of 1 done', '0 of 2 done', '0 of 166 done', '0 of 114 done']);
+  assert.deepEqual(steps.map(s => s.skip), [null, null, SKIP(2), SKIP(4), SKIP(5), SKIP(5), null, null]);
+  assert.ok(steps[0].label.endsWith(' · chapters 1-11'), steps[0].label);
+  assert.equal(await overflow(page), false, 'learner tab at 390px');
+
+  await page.click('#tab-build');
+  assert.equal(await page.isHidden('#panel-courses'), true);
+  await page.evaluate(h => { location.hash = h; }, new URL(link).hash);
+  await until(() => page.evaluate(() => location.hash === ''));
+  assert.equal(await page.isVisible('#panel-courses'), true, 'the learner tab came back');
+  assert.equal(await page.isHidden('#builder'), true);
+  assert.deepEqual(dialogs, ['Replace the stored course?']);
+  assert.deepEqual(await listed(page), ['New teammate path']);
+  assert.deepEqual(await storedCourses(page), [saved]);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 // Deep links: `<quest>/#at=<chapter>.<mission>` (1-based) opens that mission; anything else in the hash is ignored.
 // One row per quest. `eyebrow(c, m)` is the quest's own heading pattern.
 const eyebrowOf = (c, m) => new RegExp(`^Chapter ${c} · Mission ${m} of \\d+$`);
