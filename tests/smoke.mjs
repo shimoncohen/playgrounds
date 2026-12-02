@@ -13,7 +13,7 @@ import { chromium } from 'playwright';
 import { CHAPTERS } from './trophy/chapters.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const NAMES = ['script', 'typescript', 'python', 'cpp', 'shell', 'harbor', 'ds', 'net', 'agent', 'rust'];
+const NAMES = ['script', 'typescript', 'python', 'cpp', 'shell', 'harbor', 'ds', 'net', 'agent', 'rust', 'postgis'];
 const MIME = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json' };
 
 let server, base, browser, tmp;
@@ -6201,6 +6201,176 @@ test('script-quest: the curl check judges the code that ran, not the file as edi
   const base2 = await wins();
   await type('curl localhost:3000');
   try { await until(async () => (await wins()) > base2, 8000); } catch { assert.fail(`the check read the edited file. Terminal tail: ${(await screen()).slice(-400)}`); }
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+/* ---------- PostGIS Quest: SQL editor, result table, map, progress ---------- */
+async function pgPage(opts = {}, prep) {
+  const o = await open(`${base}/programming/postgis-quest/`, { viewport: { width: 1440, height: 900 }, ...opts }, prep);
+  o.console = [];
+  o.page.on('console', m => { if (m.type() === 'error') o.console.push(m.text()); });
+  await o.page.waitForSelector('#sql');
+  o.run = async sql => { await o.page.fill('#sql', sql); await o.page.click('#run'); };
+  o.xp = async () => (await o.page.textContent('#xpText')).trim();
+  return o;
+}
+const pgSeed = v => c => c.addInitScript(x => { if (!sessionStorage.seeded) { localStorage.setItem('postgis-quest-v1', x); sessionStorage.seeded = 1; } }, v);
+
+test('postgis-quest: a query fills the table and draws its shapes, and a row lights up its shape', async () => {
+  const { ctx, page, errors, run } = await pgPage();
+  await run('SELECT name, geom FROM wells WHERE depth_m > 10;');
+  assert.equal(await page.$$eval('#out tbody tr', r => r.length), 4);
+  assert.match(await page.textContent('#out tbody'), /0101000020E6100000/);
+  assert.equal(await page.$$eval('#map .hit-g', g => g.length), 4);
+  await page.hover('#out tbody tr[data-row="1"]');
+  assert.equal(await page.$$eval('#map .hit-g[data-row="1"] .hit.hot', g => g.length), 1);
+  assert.match(await page.textContent('#mapItems'), /POINT\(/);
+  await run('SELECT name FROM wells WHERE depth_m > 10;');
+  assert.equal(await page.$$eval('#map .hit-g', g => g.length), 4, 'names light up their wells');
+  await run('SELECT id, ST_ClusterDBSCAN(geom, eps := 0.01, minpoints := 3) OVER () AS cid FROM stones;');
+  assert.equal(await page.$$eval('#map .hit.cl', g => g.length), 18);
+  assert.equal(await page.$$eval('#map .hit.noise', g => g.length), 2);
+  assert.match(await page.textContent('#legend'), /NULL \(noise\)/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("postgis-quest: an error shows PostgreSQL's message with a caret, and completes nothing", async () => {
+  const { ctx, page, errors, run, xp } = await pgPage();
+  await run('SELECT * FORM places;');
+  const t = await page.textContent('#out .perr');
+  assert.match(t, /ERROR: {2}syntax error at or near "FORM"/);
+  assert.match(t, /LINE 1: SELECT \* FORM places;\n\s+\^/);
+  assert.match(await page.textContent('#feedback'), /stopped with an error/);
+  assert.equal(await xp(), '0 XP');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('postgis-quest: finishing a mission awards XP once, and the query is kept', async () => {
+  const { ctx, page, errors, run, xp } = await pgPage();
+  await run('SELECT * FROM places;');
+  assert.equal(await xp(), '10 XP');
+  assert.equal(await page.$$eval('#feedback .win', e => e.length), 1);
+  await run('SELECT * FROM places;');
+  assert.equal(await xp(), '10 XP');
+  await page.click('#mission .dot[data-mi="1"]');
+  await run('SELECT * FROM places;');
+  assert.equal(await xp(), '10 XP', "the last mission's answer does not pass the next");
+  await page.click('#mission .dot[data-mi="0"]');
+  assert.equal(await page.inputValue('#sql'), 'SELECT * FROM places;');
+  await page.waitForTimeout(400);
+  await page.reload();
+  await page.waitForSelector('#sql');
+  assert.equal(await xp(), '10 XP');
+  assert.equal(await page.inputValue('#sql'), 'SELECT * FROM places;');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('postgis-quest: a point far off the island widens the map and says so', async () => {
+  const { ctx, page, errors, run } = await pgPage();
+  await run('SELECT ST_SetSRID(ST_MakePoint(35.05, -39.97), 4326);');
+  assert.match(await page.textContent('#mapNote'), /far off the island/);
+  assert.equal(await page.$$eval('#map .hit-g', g => g.length), 1);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('postgis-quest: query text and results reach the page as text, never markup', async () => {
+  const { ctx, page, errors, run } = await pgPage();
+  // the payload sits next to a geometry, so it also reaches the map's label, its <title> and the shape list
+  await run("SELECT '<img src=x onerror=window.pwned=1>'::text AS name, geom FROM places LIMIT 1;");
+  assert.equal(await page.$$eval('img', e => e.length), 0, 'the page has no images of its own');
+  assert.match(await page.textContent('#out tbody'), /<img src=x/);
+  assert.match(await page.textContent('#map .hit-label'), /<img src=x/);
+  assert.match(await page.textContent('#map .hit-g title'), /<img src=x/);
+  assert.match(await page.textContent('#mapItems'), /<img src=x/);
+  await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => window.pwned), undefined);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('postgis-quest: a damaged save loads without errors', async () => {
+  for (const [raw, want] of [['{"done":5,"xp":"x"}', '0 XP'], ['not json', '0 XP'], ['[1,2]', '0 XP'],
+    ['{"done":{"9.9":true,"0.0":true},"xp":-5,"ch":99,"mi":-1,"tab":"nope","codes":7,"best":"x"}', '10 XP']]) {
+    const o = await pgPage({}, pgSeed(raw));
+    assert.equal(await o.xp(), want, raw);
+    assert.ok((await o.page.textContent('#mission h2')).trim().length > 3, raw);
+    await o.run('SELECT 1;');
+    assert.deepEqual(o.errors, [], raw);
+    assert.deepEqual(o.console, [], raw);
+    await o.ctx.close();
+  }
+});
+
+test('postgis-quest: opening the page does not write a save', async () => {
+  const { ctx, page, errors } = await pgPage();
+  await page.waitForTimeout(400);
+  assert.equal(await read(page, 'postgis-quest-v1'), null);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('postgis-quest: the header keeps one row with the top rank, from 1280px, in the web fonts', async () => {
+  const all = {};
+  for (let c = 0; c < 7; c++) for (let m = 0; m < 7; m++) all[c + '.' + m] = true;
+  for (const width of [1280, 1366]) {
+    // like the one-row header test, this needs the web fonts that open() blocks
+    const ctx = await browser.newContext({ viewport: { width, height: 900 } });
+    await pgSeed(JSON.stringify({ done: all, xp: 440 }))(ctx);
+    const page = await ctx.newPage();
+    await page.goto(`${base}/programming/postgis-quest/`);
+    await page.evaluate(() => document.fonts.ready);
+    assert.equal(await page.textContent('#rank'), 'Master Cartographer');
+    const spread = await page.evaluate(() => {
+      const mids = [...document.querySelector('header.top').children].map(e => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; });
+      return Math.max(...mids) - Math.min(...mids);
+    });
+    assert.ok(spread < 16, `the header wraps at ${width}px (item centres ${Math.round(spread)}px apart)`);
+    await ctx.close();
+  }
+});
+
+test('postgis-quest: layout at 390px', async () => {
+  for (const width of [390, 360]) {
+    const { ctx, page, errors, run } = await pgPage({ viewport: { width, height: 800 } });
+    await run('SELECT name, geom FROM places;');
+    assert.equal(await overflow(page), false, `${width}: SQL view`);
+    assert.ok(parseFloat(await page.$eval('#sql', e => getComputedStyle(e).fontSize)) >= 16);
+    assert.equal(await page.isVisible('.mapCol'), false);
+    await page.click('#mission [data-act="tosql"]');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'sql', 'Open the editor focuses it');
+    await page.click('.seg button[data-view="map"]');
+    assert.equal(await page.isVisible('#map svg'), true);
+    assert.equal(await page.isVisible('#sqlPanel'), false);
+    assert.equal(await overflow(page), false, `${width}: map view`);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+});
+
+test('postgis-quest: quick-fire opens per chapter, and a field guide example goes into the editor', async () => {
+  const fresh = await pgPage();
+  await fresh.page.click('.tabs button[data-tab="fire"]');
+  assert.equal(await fresh.page.$$eval('#fStart', b => b.length), 0, 'locked before chapter 1 is done');
+  assert.match(await fresh.page.textContent('#fStage'), /Finish Chapter 1/);
+  assert.deepEqual(fresh.errors, []);
+  await fresh.ctx.close();
+  const done = JSON.stringify({ done: Object.fromEntries([0, 1, 2, 3, 4, 5].map(i => ['0.' + i, true])), xp: 60 });
+  const { ctx, page, errors } = await pgPage({}, pgSeed(done));
+  await page.click('.tabs button[data-tab="fire"]');
+  await page.click('#fStart');
+  assert.equal(await page.$$eval('#fStage .opt', o => o.length), 4);
+  const asked = await page.innerHTML('#fStage .task');
+  const ch1 = await page.evaluate(() => PQ.QF.filter(q => (q.ch | 0) === 0).map(q => q.c));
+  assert.ok(ch1.includes(asked), `only chapter 1's questions are asked: ${asked}`);
+  await page.click('.tabs button[data-tab="guide"]');
+  await page.locator('#guide .excmd').first().click();
+  assert.equal(await page.isVisible('#tab-quest'), true);
+  assert.equal(await page.inputValue('#sql'), 'SELECT * FROM places;');
   assert.deepEqual(errors, []);
   await ctx.close();
 });
