@@ -6836,3 +6836,180 @@ for (const row of DEEP_LINKS_CUR) {
     await o.ctx.close();
   });
 }
+
+// Quests whose eyebrow can carry a steps or "done before" suffix and whose save must be complete to load.
+// The row names the tab hashes and the tab each opens, and the hash whose mission setup prints a line.
+const eyebrowSuffixed = (c, m, of = '\\d+') => new RegExp(`^Chapter ${c} · Mission ${m} of ${of}( · .*)?$`);
+const DEEP_LINKS_FULL = [
+  { slug: 'shell', key: 'shell-quest-v1', doneKey: '0.0', tabs: [['#guide', 'guide'], ['#fire', 'fire'], ['#quickfire', 'fire']],
+    setupHash: '#at=2.2', setupText: 'Set up for this mission: created the ~/camp folder' },
+  // `pinned`: a saved field a link must reset, as [seed value, value after the link].
+  // `setupRuns`: the app records each setup run in window.__hq.setups.
+  { slug: 'harbor', key: 'harbor-quest-v1', doneKey: '0.0', tabs: [['#guide', 'guide'], ['#fire', 'fire'], ['#puz', 'puz']],
+    setupHash: '#at=2.3', setupText: 'Set up for this mission, as if you had run: docker pull nginx',
+    pinned: { view: ['docker', 'auto'] }, setupRuns: true },
+];
+// The app's own first-load save, edited: it has every field the loader needs, so no field is made by hand.
+async function fullSave(row, edit) {
+  const o = await deepLinkPage(row, '');
+  await o.eyebrowText();
+  const save = JSON.parse(await read(o.page, row.key));
+  await o.ctx.close();
+  return edit(save);
+}
+for (const row of DEEP_LINKS_FULL) {
+  const name = `${row.slug}-quest deep-link`;
+  const chapters = () => CHAPTERS[row.key]();
+  const hashOf = o => o.page.evaluate(() => location.hash);
+  const given = hash => new URL(`http://x/${hash}`).hash;
+
+  test(`${name}: #at=2.1 opens Chapter 2 · Mission 1 on a fresh save and drops the hash`, async () => {
+    const o = await deepLinkPage(row, '#at=2.1');
+    assert.match(await o.eyebrowText(), eyebrowSuffixed(2, 1));
+    assert.equal(await hashOf(o), '');
+    await until(async () => { const s = await o.stored(); return s && s.ch === 1 && s.mi === 0; });
+    assert.deepEqual((await o.stored()).done, {});
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: a bad hash is ignored and left in the URL`, async () => {
+    for (const hash of ['#at=99.1', '#at=2.99', '#at=0.1', '#at=2.0', '#at=2.x', '#at=1.2.3', '#at=', '#at=.',
+      '#at=4294967298.1', '#at=2%2E1', '#at=2.1&at=3.1', '#at=+2.1', '#at=2.1%20']) {
+      const o = await deepLinkPage(row, hash);
+      assert.match(await o.eyebrowText(), eyebrowSuffixed(1, 1), hash);
+      assert.deepEqual((await o.stored()).done, {}, hash);
+      assert.equal(await hashOf(o), given(hash), hash);
+      assert.deepEqual(o.errors, [], hash);
+      await o.ctx.close();
+    }
+  });
+
+  test(`${name}: a bad or empty hash keeps the saved position`, async () => {
+    const seed = await fullSave(row, s => ({ ...s, ch: 2, mi: 0 }));
+    for (const hash of ['', '#at=99.1', '#at=0.1']) {
+      const o = await deepLinkPage(row, hash, seed);
+      assert.match(await o.eyebrowText(), eyebrowSuffixed(3, 1), hash);
+      assert.equal(await hashOf(o), given(hash), hash);
+      assert.deepEqual(o.errors, [], hash);
+      await o.ctx.close();
+    }
+  });
+
+  test(`${name}: a good hash beats a saved position and keeps done`, async () => {
+    const done = { [row.doneKey]: true };
+    const pinned = Object.entries(row.pinned ?? {});
+    const seed = await fullSave(row, s => ({ ...s, ch: 2, mi: 0, done, ...Object.fromEntries(pinned.map(([k, [v]]) => [k, v])) }));
+    const o = await deepLinkPage(row, '#at=2.1', seed);
+    assert.match(await o.eyebrowText(), eyebrowSuffixed(2, 1));
+    await until(async () => { const s = await o.stored(); return s.ch === 1 && s.mi === 0; });
+    assert.deepEqual((await o.stored()).done, done);
+    for (const [k, [, after]] of pinned) assert.equal((await o.stored())[k], after, k);
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: #at=<last chapter>.<last mission> opens the last mission`, async () => {
+    const n = chapters().length, m = chapters()[n - 1].missions.length;
+    const o = await deepLinkPage(row, `#at=${n}.${m}`);
+    assert.match(await o.eyebrowText(), eyebrowSuffixed(n, m, m));
+    await until(async () => { const s = await o.stored(); return s.ch === n - 1 && s.mi === m - 1; });
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: one past the last chapter or the last mission is ignored`, async () => {
+    const n = chapters().length, m = chapters()[n - 1].missions.length;
+    for (const hash of [`#at=${n + 1}.1`, `#at=${n}.${m + 1}`]) {
+      const o = await deepLinkPage(row, hash);
+      assert.match(await o.eyebrowText(), eyebrowSuffixed(1, 1), hash);
+      assert.deepEqual((await o.stored()).done, {}, hash);
+      assert.equal(await hashOf(o), given(hash), hash);
+      assert.deepEqual(o.errors, [], hash);
+      await o.ctx.close();
+    }
+  });
+
+  test(`${name}: ${row.tabs.map(([h]) => h).join(', ').replace(/, ([^,]*)$/, ' and $1')} still open their tabs`, async () => {
+    for (const [hash, tab] of row.tabs) {
+      const o = await deepLinkPage(row, hash);
+      assert.equal(await o.tabSelected(tab), 'true', hash);
+      assert.equal(await hashOf(o), hash, hash);
+      assert.deepEqual(o.errors, [], hash);
+      await o.ctx.close();
+    }
+  });
+
+  test(`${name}: ${row.setupHash} prints the setup line once`, async () => {
+    const o = await deepLinkPage(row, row.setupHash);
+    const [c, m] = row.setupHash.slice(4).split('.');
+    assert.match(await o.eyebrowText(), eyebrowSuffixed(c, m));
+    // Boot is synchronous, so the line is already there: no wait.
+    assert.equal((await o.page.textContent('#screen')).split(row.setupText).length - 1, 1);
+    if (row.setupRuns) assert.equal(await o.page.evaluate(() => window.__hq.setups.length), 1);
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: a reload after #at=2.1 stays on Chapter 2 · Mission 1`, async () => {
+    const o = await deepLinkPage(row, '#at=2.1');
+    await until(async () => { const s = await o.stored(); return s && s.ch === 1 && s.mi === 0; });
+    assert.equal(await hashOf(o), '');
+    await o.page.reload();
+    await o.page.waitForSelector('#mission .eyebrow', { state: 'attached' });
+    assert.match(await o.eyebrowText(), eyebrowSuffixed(2, 1));
+    const s = await o.stored();
+    assert.ok(s.ch === 1 && s.mi === 0);
+    assert.equal(await hashOf(o), '');
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: a negative chapter in the hash is ignored and left in the URL`, async () => {
+    const o = await deepLinkPage(row, '#at=-1.1');
+    assert.match(await o.eyebrowText(), eyebrowSuffixed(1, 1));
+    assert.deepEqual((await o.stored()).done, {});
+    assert.equal(await hashOf(o), '#at=-1.1');
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+}
+
+test('shell-quest deep-link: the welcome-back line names the linked chapter', async () => {
+  const row = DEEP_LINKS_FULL.find(r => r.slug === 'shell');
+  const seed = await fullSave(row, s => ({ ...s, hist: ['pwd'] }));
+  const o = await deepLinkPage(row, '#at=2.1', seed);
+  assert.match(await o.eyebrowText(), eyebrowSuffixed(2, 1));
+  const screen = await o.page.textContent('#screen');
+  assert.ok(screen.includes(`Welcome back. You are on chapter 2: ${CHAPTERS[row.key]()[1].name}.`), screen);
+  assert.ok(!screen.includes('chapter 1:'), screen);
+  assert.deepEqual(o.errors, []);
+  await o.ctx.close();
+});
+
+test('shell-quest deep-link: a link into another chapter sets that chapter up on a returning save', async () => {
+  const row = DEEP_LINKS_FULL.find(r => r.slug === 'shell');
+  // Only chapter 3's setup makes ~/camp/supplies/food; a plain first load has not run it.
+  const seed = await fullSave(row, s => s);
+  assert.ok(seed.seen);
+  assert.ok(!JSON.stringify(seed.fs).includes('"food":'));
+  const o = await deepLinkPage(row, '#at=3.1', seed);
+  assert.match(await o.eyebrowText(), eyebrowSuffixed(3, 1));
+  assert.ok(JSON.stringify((await o.stored()).fs).includes('"food":'));
+  assert.deepEqual(o.errors, []);
+  await o.ctx.close();
+});
+
+test('harbor-quest deep-link: #at=<Services chapter>.1 prints the chapter setup line once, after the welcome lines', async () => {
+  const row = DEEP_LINKS_FULL.find(r => r.slug === 'harbor');
+  const services = CHAPTERS[row.key]().findIndex(c => c.name === 'Services') + 1;
+  assert.ok(services > 0);
+  const o = await deepLinkPage(row, `#at=${services}.1`);
+  assert.match(await o.eyebrowText(), eyebrowSuffixed(services, 1));
+  const screen = await o.page.textContent('#screen');
+  const line = '(A web deployment with 3 replicas was created so this chapter has something to route to.)';
+  assert.equal(screen.split(line).length - 1, 1, screen);
+  assert.ok(screen.indexOf('Welcome to Harbor Quest') >= 0 && screen.indexOf('Welcome to Harbor Quest') < screen.indexOf(line), screen);
+  assert.deepEqual(o.errors, []);
+  await o.ctx.close();
+});
