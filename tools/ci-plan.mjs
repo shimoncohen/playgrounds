@@ -12,6 +12,8 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const COURSE = '^shell-quest full course';
 // shared/catalog.js repeats every quest's chapter counts, so any quest change re-checks it.
 const CATALOG = 'tests/trophy/catalog.test.mjs';
+// shared/catalog-names.js repeats chapter names and tier ranges; the tests/courses glob already holds this file.
+const NAMES_DRIFT = 'tests/courses/names.test.mjs';
 // Sections that live in a top-level folder of their own instead of programming/<name>-quest/.
 const SECTIONS = ['math', 'courses'];
 // Changes here cannot affect a page or a test.
@@ -37,7 +39,7 @@ export function plan(files, { all, withTests, browser = {} }) {
   if (picked === null) jobs.push({ name: 'engine tests', args: ['--run', 'test:engine'], browser: false });
   else if (picked.length) {
     const dirs = picked.filter(q => withTests.includes(q));
-    jobs.push({ name: `engine tests (${[...dirs, 'catalog'].join(', ')})`, args: ['--test', ...dirs.map(q => `tests/${q}/*.test.mjs`), CATALOG], browser: false });
+    jobs.push({ name: `engine tests (${[...dirs, 'catalog'].join(', ')})`, args: ['--test', ...dirs.map(q => `tests/${q}/*.test.mjs`), CATALOG, ...(dirs.includes('courses') ? [] : [NAMES_DRIFT])], browser: false });
   }
   if (picked !== null && !picked.length) return jobs;
   const others = picked === null ? [] : all.filter(q => !picked.includes(q));
