@@ -161,6 +161,9 @@ SQ.rt.onSaveFail=e=>{const storage=!!e&&(e.name==='QuotaExceededError'||e.name==
     :`Warning: your progress could not be saved (${e&&e.name||'Error'}). Use Progress, then Export to file, to keep a copy. Reset world clears the files if they are the cause.`),'err');scrollDown()};
 
 /* boot */
+{const m=/^#at=(\d+)\.(\d+)$/.exec(location.hash),c=m&&Number(m[1]),i=m&&Number(m[2]);
+if(m&&c>=1&&c<=CH.length&&i>=1&&i<=CH[c-1].missions.length){S.ch=c-1;S.mi=i-1;S.seen=false;  // boot below sets the linked chapter up once
+  try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}}
 if(!S.seen){SQ.setupChapter(CH[S.ch]);S.seen=true}
 SQ.rt.changed=new Set();
 welcome();if(S.hist.length)addLine(renderText(`Welcome back. You are on chapter ${S.ch+1}: ${CH[S.ch].name}.`),'tip');
