@@ -103,6 +103,7 @@ test('landing page links to the Trophy Room, GitHub and the feature request form
   const hrefs = await page.$$eval('a.btn', a => a.map(x => x.getAttribute('href')));
   assert.deepEqual(hrefs, [
     'trophy-room/',
+    'courses/',
     'https://github.com/shimoncohen/playgrounds',
     'https://github.com/shimoncohen/playgrounds/issues/new?template=feature-request.yml',
   ]);
@@ -2784,7 +2785,7 @@ test('Settings panel switches theme between Auto, Light and Dark, remembers it a
 });
 
 test('Settings panel opens from one header button, closes on Escape or an outside click, and fits a phone', async () => {
-  for (const url of [base + '/', ...PAGES.map(u => `${base}/${u}`)]) {
+  for (const url of [base + '/', `${base}/courses/`, ...PAGES.map(u => `${base}/${u}`)]) {
     const { ctx, page, errors } = await open(url, { viewport: { width: 390, height: 800 } });
     assert.equal(await page.locator('.st-trigger').count(), 1, url);
     assert.equal(await page.locator('.theme-toggle, .story-toggle').count(), 0, `${url}: the old buttons are gone`);
@@ -6203,4 +6204,1173 @@ test('script-quest: the curl check judges the code that ran, not the file as edi
   try { await until(async () => (await wins()) > base2, 8000); } catch { assert.fail(`the check read the edited file. Terminal tail: ${(await screen()).slice(-400)}`); }
   assert.deepEqual(errors, []);
   await ctx.close();
+});
+
+// ---- Team courses page ----
+const COURSE_KEY = 'playgrounds-courses-v1';
+const mkCourse = (id, title = 'Course ' + id) => ({ format: 'playgrounds-course', version: 1, id, title, steps: [{ quest: 'shell-quest', chapters: '1' }] });
+const courseFile = (obj, name = obj.id + '.course.json') => { const f = path.join(tmp, name); fs.writeFileSync(f, typeof obj === 'string' ? obj : JSON.stringify(obj)); return f; };
+// Seeds once per context, so a reload keeps what the page wrote.
+const seedKey = (key, value) => c => c.addInitScript(([k, v]) => { if (!localStorage.getItem('seeded-' + k)) { localStorage.setItem('seeded-' + k, '1'); localStorage.setItem(k, v); } }, [key, value]);
+const bad = { format: 'playgrounds-course', version: 1, id: 'x', title: 'Bad', steps: [] };
+const seedCourses = list => seedKey(COURSE_KEY, JSON.stringify({ v: 1, courses: list }));
+const storedCourses = async page => JSON.parse(await read(page, COURSE_KEY)).courses;
+const listed = page => page.$$eval('#list li', l => l.map(x => x.querySelector('.title').textContent));
+const status = page => page.textContent('#status');
+const notice = page => page.textContent('#notice');
+// A #course= hash for a course, made by the engine inside a page that has it.
+async function linkHash(course) {
+  const { ctx, page } = await open(`${base}/courses/`);
+  const h = await page.evaluate(c => Courses.encodeLink(c, ''), course);
+  await ctx.close();
+  return h;
+}
+
+test('courses page opens empty with no message and no errors', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`);
+  assert.equal((await status(page)).trim(), '');
+  assert.equal((await notice(page)).trim(), '');
+  assert.deepEqual(await listed(page), []);
+  assert.ok(await page.isVisible('#empty'));
+  assert.match(await page.textContent('.keep'), /stored in this browser/);
+  await page.evaluate(() => { location.hash = '#other'; });
+  await page.waitForTimeout(300);
+  assert.equal((await status(page)).trim(), '', 'a hash that is not a course link does nothing');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page has the back link and the Trophy button', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`);
+  assert.equal(await page.getAttribute('header.top a.nv-home', 'href'), '../');
+  assert.equal(await page.getAttribute('a.nv-trophy', 'href'), '../trophy-room/');
+  assert.ok(await page.getAttribute('a.nv-trophy', 'aria-label'));
+  await page.click('header.top a.nv-home');
+  await page.waitForSelector('a.card[href="programming/"]');
+  assert.equal(new URL(page.url()).pathname, '/');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses landing page has no horizontal overflow at 390px', async () => {
+  const { ctx, page, errors } = await open(`${base}/`, { viewport: { width: 390, height: 844 } });
+  assert.equal(await overflow(page), false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page loads a file and a link, keeps them after reload and removes one', async () => {
+  const hashB = await linkHash(mkCourse('course-b', 'Beta'));
+  const hashC = await linkHash(mkCourse('course-c', 'Gamma'));
+  const { ctx, page, errors } = await open(`${base}/courses/${hashB}`);
+  await until(async () => (await listed(page)).length === 1);
+  assert.equal(await status(page), 'Added "Beta".');
+  assert.equal(await page.evaluate(() => location.hash), '', 'the hash is dropped after the link loads');
+  await page.setInputFiles('#file', courseFile(mkCourse('course-a', 'Alpha')));
+  await until(async () => (await status(page)) === 'Added "Alpha".');
+  await page.evaluate(h => { location.hash = h; }, hashC);
+  await until(async () => (await listed(page)).length === 3);
+  assert.equal(await status(page), 'Added "Gamma".');
+  assert.deepEqual((await listed(page)).sort(), ['Alpha', 'Beta', 'Gamma']);
+  assert.equal(await page.textContent('#view h2'), 'Gamma', 'an added course is selected');
+  await page.click('#list li:has(.title:text-is("Alpha")) button.show');
+  await until(async () => (await page.textContent('#view h2')) === 'Alpha');
+  await page.reload();
+  assert.deepEqual((await listed(page)).sort(), ['Alpha', 'Beta', 'Gamma'], 'kept after reload');
+  await page.click('#list li:has(.title:text-is("Beta")) button.remove');
+  await until(async () => (await listed(page)).length === 2);
+  assert.equal((await status(page)).trim(), '', 'Remove clears the stale Added message');
+  assert.deepEqual((await storedCourses(page)).map(x => x.id).sort(), ['course-a', 'course-c']);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page never changes a quest save', async () => {
+  const seed = c => c.addInitScript(() => {
+    if (localStorage.getItem('seeded')) return;
+    localStorage.setItem('seeded', '1');
+    localStorage.setItem('shell-quest-v1', JSON.stringify({ done: { '0.0': true }, xp: 5 }));
+    localStorage.setItem('ds-quest-v1', JSON.stringify({ done: { '1.1': true } }));
+  });
+  const hash = await linkHash(mkCourse('course-b'));
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, seed);
+  const snap = () => page.evaluate(k => Object.fromEntries(Object.keys(localStorage).filter(x => x !== k && x !== 'seeded').sort().map(x => [x, localStorage.getItem(x)])), COURSE_KEY);
+  const before = await snap();
+  assert.ok(before['shell-quest-v1'] && before['ds-quest-v1']);
+  assert.equal(before['script-quest-v1'], undefined);
+  await page.setInputFiles('#file', courseFile(mkCourse('course-a')));
+  await until(async () => (await listed(page)).length === 1);
+  await page.evaluate(h => { location.hash = h; }, hash);
+  await until(async () => (await listed(page)).length === 2);
+  assert.deepEqual(await snap(), before);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page refuses the 11th course and keeps the stored ones', async () => {
+  const ten = Array.from({ length: 10 }, (_, i) => mkCourse('course-' + String(i).padStart(2, '0')));
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, seedCourses(ten));
+  const raw = await read(page, COURSE_KEY);
+  await page.setInputFiles('#file', courseFile(mkCourse('one-more')));
+  await until(async () => (await status(page)).includes('You have 10 courses'));
+  assert.equal(await status(page), 'You have 10 courses. Remove one to add this.');
+  assert.equal(await read(page, COURSE_KEY), raw);
+  assert.equal((await listed(page)).length, 10);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page asks before replacing a stored id and cancelling keeps the copy', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, seedCourses([mkCourse('course-a', 'Old title')]));
+  page.removeAllListeners('dialog');
+  const messages = [];
+  page.once('dialog', d => { messages.push(d.message()); d.dismiss(); });
+  await page.setInputFiles('#file', courseFile(mkCourse('course-a', 'New title'), 'again.course.json'));
+  await until(async () => messages.length === 1);
+  assert.equal(messages[0], 'Replace the stored course?');
+  await page.waitForTimeout(300);
+  assert.deepEqual(await listed(page), ['Old title']);
+  assert.equal((await storedCourses(page))[0].title, 'Old title');
+  page.once('dialog', d => d.accept());
+  await page.setInputFiles('#file', courseFile(mkCourse('course-a', 'New title'), 'again.course.json'));
+  await until(async () => (await listed(page))[0] === 'New title');
+  assert.equal((await storedCourses(page)).length, 1);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("courses page shows the engine's message for a bad file", async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`);
+  await page.setInputFiles('#file', courseFile('not json at all', 'bad.json'));
+  await until(async () => (await status(page)).trim() !== '');
+  assert.equal(await status(page), "That file isn't valid JSON.");
+  assert.deepEqual(await listed(page), []);
+  assert.equal(await read(page, COURSE_KEY), null);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test("courses page shows the engine's message for a bad link", async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/#course=zzzz`);
+  await until(async () => (await status(page)).trim() !== '');
+  assert.equal(await status(page), "That isn't a team course link.");
+  assert.deepEqual(await listed(page), []);
+  assert.equal(await read(page, COURSE_KEY), null);
+  await page.evaluate(() => { location.hash = '#course=z.____'; });
+  await until(async () => (await status(page)) !== "That isn't a team course link.");
+  assert.equal(await status(page), 'That link is damaged or incomplete.');
+  assert.deepEqual(await listed(page), []);
+  assert.equal(await read(page, COURSE_KEY), null);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page skips an unreadable stored course, says so and writes it back untouched', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, seedCourses([mkCourse('course-a', 'Alpha'), bad]));
+  assert.deepEqual(await listed(page), ['Alpha']);
+  assert.equal(await notice(page), '1 stored course could not be read and was left as it is.');
+  await page.setInputFiles('#file', courseFile(mkCourse('course-b', 'Beta')));
+  await until(async () => (await listed(page)).length === 2);
+  await page.click('#list li:has(.title:text-is("Alpha")) button.remove');
+  await until(async () => (await listed(page)).length === 1);
+  assert.deepEqual(await storedCourses(page), [bad, mkCourse('course-b', 'Beta')]);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page does not count unreadable stored courses toward the 10-course limit', async () => {
+  const valid = n => Array.from({ length: n }, (_, i) => mkCourse('course-' + String(i).padStart(2, '0')));
+  const skipped = '1 stored course could not be read and was left as it is.';
+  {
+    const { ctx, page, errors } = await open(`${base}/courses/`, {}, seedCourses([...valid(9), bad]));
+    assert.equal(await notice(page), skipped);
+    await page.setInputFiles('#file', courseFile(mkCourse('one-more')));
+    await until(async () => (await listed(page)).length === 10);
+    assert.equal(await status(page), 'Added "Course one-more".');
+    const stored = await storedCourses(page);
+    assert.equal(stored.length, 11);
+    assert.deepEqual(stored.filter(c => c.id === 'x'), [bad]);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+  {
+    const { ctx, page, errors } = await open(`${base}/courses/`, {}, seedCourses([...valid(10), bad]));
+    const raw = await read(page, COURSE_KEY);
+    await page.setInputFiles('#file', courseFile(mkCourse('one-more')));
+    await until(async () => (await status(page)).includes('You have 10 courses'));
+    assert.equal(await status(page), 'You have 10 courses. Remove one to add this.');
+    assert.equal(await read(page, COURSE_KEY), raw);
+    assert.deepEqual((await storedCourses(page)).filter(c => c.id === 'x'), [bad]);
+    assert.equal((await listed(page)).length, 10);
+    assert.equal(await notice(page), skipped);
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+});
+
+test('courses page leaves an unreadable or unknown stored key alone', async () => {
+  const hash = await linkHash(mkCourse('course-b'));
+  const seeds = ['{"v":2,"courses":[]}', 'not json', '{"v":1,"courses":"x"}', '[]'];
+  const refused = 'The stored courses could not be read, so this page will not change them.';
+  for (const [i, seed] of seeds.entries()) {
+    const { ctx, page, errors } = await open(`${base}/courses/${i === 0 ? hash : ''}`, {}, seedKey(COURSE_KEY, seed));
+    await until(async () => (await notice(page)).trim() !== '');
+    assert.equal(await notice(page), refused, seed);
+    if (i === 0) {
+      await page.waitForTimeout(400);
+      assert.equal(await page.evaluate(() => location.hash), hash, 'a refused link keeps its hash');
+      assert.deepEqual(await listed(page), [], 'the link is refused');
+    }
+    await page.setInputFiles('#file', courseFile(mkCourse('course-a')));
+    await page.waitForTimeout(400);
+    assert.equal((await status(page)).trim(), '', 'the sentence is not repeated in the status region');
+    assert.equal((await page.textContent('body')).split(refused).length - 1, 1, 'the sentence shows once');
+    assert.ok(await page.isHidden('#empty'), 'no empty-list text beside the unreadable notice');
+    assert.deepEqual(await listed(page), [], seed);
+    assert.equal(await read(page, COURSE_KEY), seed, seed);
+    assert.deepEqual(errors, [], seed);
+    await ctx.close();
+  }
+});
+
+test('courses page keeps courses for this session when storage is full or blocked', async () => {
+  const full = c => c.addInitScript(() => { Storage.prototype.setItem = () => { throw new DOMException('full', 'QuotaExceededError'); }; });
+  const blocked = c => c.addInitScript(() => { Object.defineProperty(window, 'localStorage', { get() { throw new DOMException('blocked', 'SecurityError'); } }); });
+  for (const [name, prep] of [['full', full], ['blocked', blocked]]) {
+    const { ctx, page, errors } = await open(`${base}/courses/`, {}, prep);
+    await page.setInputFiles('#file', courseFile(mkCourse('course-a', 'Alpha')));
+    await until(async () => (await listed(page)).length === 1);
+    assert.equal(await status(page), 'Added "Alpha".', name);
+    assert.match(await notice(page), /this session only/, name);
+    assert.match(await page.textContent('.keep'), /stored in this browser/, name);
+    assert.deepEqual(errors, [], name);
+    await ctx.close();
+  }
+});
+
+const EXAMPLE_COURSE = {
+  format: 'playgrounds-course',
+  version: 1,
+  id: 'new-teammate',
+  title: 'New teammate path',
+  note: 'Start here.',
+  steps: [
+    { quest: 'shell-quest', chapters: '1-8' },
+    { quest: 'ds-quest', chapters: '1', missions: '1-4' },
+    { quest: 'ds-quest', chapters: '2', missions: '2' },
+    { quest: 'ds-quest', chapters: '3', missions: '1' },
+    { quest: 'ds-quest', chapters: '3', missions: '3' },
+    { quest: 'ds-quest', chapters: '4', missions: '1-2' },
+    { quest: 'script-quest' },
+    { quest: 'typescript-quest' },
+  ],
+};
+// Shell 0.0-7.6 (59 missions), DS 0.0, 0.1, 0.4, 1.1, 2.0, and Script keys that mix both separators: 65 done of 348.
+const seedSaves = c => c.addInitScript(() => {
+  const shell = {};
+  [8, 7, 7, 7, 7, 7, 9, 7].forEach((n, ch) => { for (let m = 0; m < n; m++) shell[ch + '.' + m] = true; });
+  const done = o => JSON.stringify({ done: o });
+  localStorage.setItem('shell-quest-v1', done(shell));
+  localStorage.setItem('ds-quest-v1', done({ '0.0': true, '0.1': true, '0.4': true, '1.1': true, '2.0': true }));
+  localStorage.setItem('script-quest-v1', done({ '0-0': true, '0-1': true, '0.2': true }));
+});
+const withCourse = (course, ...more) => async c => { await seedCourses([course])(c); for (const m of more) await m(c); };
+const stepsOf = page => page.$$eval('#view ol.steps > li', l => l.map(li => ({
+  text: li.textContent,
+  label: li.querySelector('.label').textContent,
+  skip: li.querySelector('.skip')?.textContent ?? null,
+  href: li.querySelector('a.open')?.getAttribute('href') ?? null,
+  count: li.querySelector('.count')?.textContent ?? null,
+})));
+const SKIP = n => `${n} earlier missions of this quest are not in this course. Later missions may use words those teach.`;
+
+test('courses page shows 65 of 348 with the Continue and Open links', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(EXAMPLE_COURSE, seedSaves));
+  await page.waitForSelector('#view ol.steps > li');
+  assert.equal(await page.textContent('#view h2'), 'New teammate path');
+  assert.equal(await page.textContent('#view .note'), 'Start here.');
+  assert.equal(await page.textContent('#view .overall'), '65 of 348 missions done');
+  assert.equal(await page.getAttribute('#view [role=progressbar]', 'aria-valuenow'), '65');
+  assert.equal(await page.getAttribute('#view [role=progressbar]', 'aria-valuemax'), '348');
+  const steps = await stepsOf(page);
+  assert.equal(steps.length, 8);
+  assert.deepEqual(steps.map(s => s.skip), [null, null, SKIP(2), SKIP(4), SKIP(5), SKIP(5), null, null]);
+  assert.equal(steps[0].count, '59 of 59 done');
+  assert.equal(steps[1].count, '2 of 4 done');
+  assert.match(steps[0].label, / · chapters 1-8$/);
+  assert.match(steps[1].label, / · chapter 1, missions 1-4$/);
+  assert.match(steps[2].label, / · chapter 2, mission 2$/);
+  assert.match(steps[0].href, /^\.\.\/programming\/shell-quest\/#at=1\.1$/);
+  assert.match(steps[1].href, /^\.\.\/programming\/ds-quest\/#at=1\.3$/);
+  assert.ok(steps.every(s => s.href.startsWith('../programming/')));
+  assert.match(await page.getAttribute('#continue', 'href'), /^\.\.\/programming\/ds-quest\/#at=1\.3$/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page shows a finished step and a finished course without Continue', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(mkCourse('done-course'), seedSaves));
+  await page.waitForSelector('#view ol.steps > li');
+  assert.equal(await page.$('#continue'), null);
+  assert.equal(await page.textContent('#view .finished'), 'You have finished this course.');
+  assert.equal(await page.textContent('#view ol.steps > li .mark'), '✓ Done');
+  assert.match(await page.getAttribute('#view a.open', 'href'), /^\.\.\/programming\/shell-quest\/#at=1\.1$/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page shows a finished step next to an unfinished one and Continue points at the next step', async () => {
+  const course = { ...mkCourse('mixed-course', 'Mixed'), steps: [{ quest: 'shell-quest', chapters: '1' }, { quest: 'ds-quest', chapters: '1', missions: '1-4' }] };
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(course, seedSaves));
+  await page.waitForSelector('#view ol.steps > li');
+  const marks = await page.$$eval('#view ol.steps > li', l => l.map(li => li.querySelector('.mark')?.textContent ?? null));
+  assert.deepEqual(marks, ['✓ Done', null]);
+  const steps = await stepsOf(page);
+  assert.equal(steps[0].count, '8 of 8 done');
+  assert.equal(steps[1].count, '2 of 4 done');
+  assert.equal(await page.$('#view .finished'), null, 'the course is not finished');
+  assert.equal(await page.getAttribute('#continue', 'href'), '../programming/ds-quest/#at=1.3');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page tabs through every control in order with a visible focus outline', async () => {
+  const course = { ...mkCourse('focus-course', 'Focus'), steps: [{ quest: 'shell-quest', chapters: '1' }, { quest: 'ds-quest', chapters: '1', missions: '1-4' }] };
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(course, seedSaves));
+  await page.waitForSelector('#view ol.steps > li');
+  await page.focus('#file');
+  const stops = [];
+  for (let i = 0; i < 8; i++) {
+    await page.keyboard.press('Tab');
+    stops.push(await page.evaluate(() => {
+      const e = document.activeElement, s = getComputedStyle(e);
+      return { name: e.getAttribute('aria-label') || e.id || e.textContent.trim(), outline: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 };
+    }));
+  }
+  const names = stops.map(s => s.name);
+  assert.deepEqual(names.slice(0, 2), ['View Focus', 'Remove Focus']);
+  assert.equal(names[2], 'continue');
+  assert.ok(names[3].startsWith('Open ') && names[4].startsWith('Open '), names.join(' | '));
+  assert.deepEqual(names.slice(5), ['download', 'copy-link', 'link']);
+  assert.ok(stops.every(s => s.outline), 'every stop shows an outline: ' + JSON.stringify(stops));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page list of 10 courses does not overflow at 390px', async () => {
+  const ten = Array.from({ length: 10 }, (_, i) => mkCourse('course-' + String(i).padStart(2, '0'), 'A long course title number ' + i + ' ' + 'x'.repeat(40)));
+  const { ctx, page, errors } = await open(`${base}/courses/`, { viewport: { width: 390, height: 844 } }, seedCourses(ten));
+  await page.waitForSelector('#view ol.steps > li');
+  assert.equal((await listed(page)).length, 10);
+  assert.equal(await overflow(page), false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page shows markup in a title and note as text', async () => {
+  const course = { ...mkCourse('markup-course'), title: '<img src=x onerror=alert(1)>', note: '<b>bold</b><img src=x onerror=alert(2)>' };
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(course));
+  await page.waitForSelector('#view h2');
+  assert.equal(await page.textContent('#view h2'), course.title);
+  assert.equal(await page.textContent('#view .note'), course.note);
+  assert.equal(await page.$$eval('#view img, #view b, #list img, #list b', e => e.length), 0);
+  assert.deepEqual(await listed(page), [course.title]);
+  await page.waitForTimeout(300);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page marks an unavailable step and leaves it out of the total', async () => {
+  const course = { ...EXAMPLE_COURSE, steps: [...EXAMPLE_COURSE.steps, { quest: 'ds-quest', chapters: '7' }, { quest: 'unknown-quest' }] };
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(course, seedSaves));
+  await page.waitForSelector('#view ol.steps > li');
+  const steps = await stepsOf(page);
+  assert.equal(steps.length, 10);
+  for (const s of steps.slice(8)) {
+    assert.match(s.text, /not available in this version/);
+    assert.equal(s.href, null);
+  }
+  assert.match(steps[8].text, /chapter 7/);
+  assert.match(steps[9].text, /unknown-quest/);
+  assert.equal(await page.textContent('#view .overall'), '65 of 348 missions done');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page does not overflow at 390px with a course loaded', async () => {
+  const course = { ...EXAMPLE_COURSE, title: 'T'.repeat(80), note: 'n'.repeat(300), steps: [...EXAMPLE_COURSE.steps, { quest: 'q'.repeat(60) }] };
+  const { ctx, page, errors } = await open(`${base}/courses/`, { viewport: { width: 390, height: 844 } }, withCourse(course, seedSaves));
+  await page.waitForSelector('#view ol.steps > li');
+  await page.click('#copy-link');
+  await until(async () => (await page.inputValue('#link')) !== '');
+  assert.equal(await overflow(page), false);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page downloads the file and fills the link field with the warning on localhost', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(EXAMPLE_COURSE));
+  await page.waitForSelector('#download');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#download')]);
+  assert.equal(dl.suggestedFilename(), 'new-teammate.course.json');
+  assert.deepEqual(JSON.parse(fs.readFileSync(await dl.path(), 'utf8')), EXAMPLE_COURSE);
+  await page.click('#copy-link');
+  await until(async () => (await page.inputValue('#link')) !== '');
+  assert.ok((await page.inputValue('#link')).startsWith(`${base}/courses/#course=`));
+  assert.equal(await page.getAttribute('#link', 'readonly'), '');
+  assert.match(await page.textContent('#link-warn'), /works only on this computer/);
+  assert.equal((await page.textContent('#link-long')).trim(), '');
+  await page.waitForTimeout(300);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page warns when the link is too long', async () => {
+  const course = { ...mkCourse('long-course'), steps: Array.from({ length: 200 }, (_, i) => ({ quest: 'shell-quest', chapters: String(1 + (i % 19)) })) };
+  const noCompression = c => c.addInitScript(() => { delete window.CompressionStream; });
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(course, noCompression));
+  await page.waitForSelector('#copy-link');
+  await page.click('#copy-link');
+  await until(async () => (await page.inputValue('#link')) !== '');
+  assert.ok((await page.inputValue('#link')).length > await page.evaluate(() => Courses.LINK_WARN));
+  assert.equal(await page.textContent('#link-long'), 'Link too long, send the file instead.');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses page on file: opens quests at index.html', async () => {
+  const { ctx, page, errors } = await open(`file://${ROOT}/courses/index.html`);
+  await page.setInputFiles('#file', courseFile(mkCourse('file-course')));
+  await page.waitForSelector('#view ol.steps > li');
+  assert.equal(await page.getAttribute('#view a.open', 'href'), '../programming/shell-quest/index.html#at=1.1');
+  assert.equal(await page.getAttribute('#continue', 'href'), '../programming/shell-quest/index.html#at=1.1');
+  await page.click('#copy-link');
+  await until(async () => (await page.inputValue('#link')) !== '');
+  assert.match(await page.textContent('#link-warn'), /works only on this computer/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses quest page requests no courses or catalog-names file', async () => {
+  const urls = [];
+  const prep = async c => { c.on('request', r => urls.push(r.url())); await seedSaves(c); };
+  const { ctx, page, errors } = await open(`${base}/programming/ds-quest/`, {}, prep);
+  await until(async () => (await page.$('a.nv-trophy[aria-label^="Trophy Room, level"]')) !== null);
+  assert.ok(urls.some(u => u.includes('shared/catalog.js')), 'the listener saw the late loads');
+  assert.deepEqual(urls.filter(u => u.includes('courses') || u.includes('catalog-names')), []);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+const bsteps = page => page.$$eval('#b-steps > li .label', l => l.map(x => x.textContent));
+const bstatus = page => page.textContent('#b-status');
+const inDraft = page => page.evaluate(() => { const a = document.activeElement; return a.id === 'b-add' || !!a.closest('#b-steps'); });
+async function bAdd(page, quest, kind, fill = async () => {}) {
+  await page.selectOption('#b-quest', quest);
+  await page.selectOption('#b-kind', kind);
+  await fill();
+  await page.click('#b-add');
+}
+const OPEN_BUILDER = async () => {
+  const o = await open(`${base}/courses/`);
+  await o.page.click('#tab-build');
+  return o;
+};
+
+test('courses builder offers tiers only for the four tiered quests and names every chapter', async () => {
+  const { ctx, page, errors } = await OPEN_BUILDER();
+  const keys = await page.$$eval('#b-quest option', o => o.map(x => x.value));
+  assert.equal(keys.length, 10);
+  assert.deepEqual(keys, await page.evaluate(() => Catalog.QUESTS.filter(q => q.subject === 'programming').map(q => q.key)));
+  const tiered = ['shell-quest-v1', 'typescript-quest-v1', 'script-quest-v1', 'harbor-quest-v1'];
+  for (const key of keys) {
+    await page.selectOption('#b-quest', key);
+    const kinds = await page.$$eval('#b-kind option', o => o.map(x => x.value));
+    assert.equal(kinds.includes('tier'), tiered.includes(key), key);
+    const want = await page.evaluate(k => CatalogNames.chapters[k].map((n, i) => (i + 1) + ' · ' + n), key);
+    assert.equal(want.length, await page.evaluate(k => Catalog.QUESTS.find(q => q.key === k).missions.length, key), key);
+    for (const sel of ['#b-ch', '#b-ch-from', '#b-ch-to']) {
+      assert.deepEqual(await page.$$eval(sel + ' option', o => o.map(x => x.textContent)), want, key + ' ' + sel);
+    }
+  }
+  await page.selectOption('#b-quest', 'typescript-quest-v1');
+  assert.equal(await page.$eval('#b-ch option:nth-child(15)', o => o.textContent), '15 · `tsconfig` and strict mode');
+  await page.selectOption('#b-quest', 'shell-quest-v1');
+  for (const sel of ['#b-tier-from', '#b-tier-to']) {
+    assert.deepEqual(await page.$$eval(sel + ' option', o => o.map(x => x.textContent)), ['Beginner', 'Intermediate', 'Advanced', 'Expert']);
+  }
+  await page.selectOption('#b-quest', 'harbor-quest-v1');
+  for (const sel of ['#b-tier-from', '#b-tier-to']) {
+    assert.deepEqual(await page.$$eval(sel + ' option', o => o.map(x => x.textContent)), ['Beginner']);
+  }
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses builder adds every kind of step, reorders and removes', async () => {
+  const { ctx, page, errors } = await OPEN_BUILDER();
+  await bAdd(page, 'script-quest-v1', 'whole');
+  await bAdd(page, 'shell-quest-v1', 'tier', async () => {
+    await page.selectOption('#b-tier-from', 'beginner');
+    await page.selectOption('#b-tier-to', 'intermediate');
+  });
+  await bAdd(page, 'ds-quest-v1', 'chapters', async () => {
+    await page.selectOption('#b-ch-from', '2');
+    await page.selectOption('#b-ch-to', '4');
+  });
+  await bAdd(page, 'ds-quest-v1', 'chapters', async () => {
+    await page.selectOption('#b-ch-from', '3');
+    await page.selectOption('#b-ch-to', '3');
+  });
+  await bAdd(page, 'shell-quest-v1', 'missions', async () => {
+    await page.selectOption('#b-ch', '3');
+    for (const m of [1, 2, 3, 5]) await page.check(`#b-missions input[value="${m}"]`);
+  });
+  assert.deepEqual(await bsteps(page), [
+    'Script Quest',
+    'Shell Quest · chapters 1-11',
+    'Data Structures Quest · chapters 2-4',
+    'Data Structures Quest · chapter 3',
+    'Shell Quest · chapter 3, missions 1-3,5',
+  ]);
+
+  await page.selectOption('#b-quest', 'ds-quest-v1');
+  await page.selectOption('#b-kind', 'flat');
+  await page.fill('#b-flat', '1-4,7');
+  assert.deepEqual(await page.$$eval('#b-flat-preview li', l => l.map(x => x.textContent)), ['Data Structures Quest · chapter 1, missions 1-4', 'Data Structures Quest · chapter 2, mission 2']);
+  assert.equal((await bsteps(page)).length, 5, 'the preview adds nothing');
+  await page.click('#b-add');
+  const all = await bsteps(page);
+  assert.equal(all.length, 7);
+  assert.deepEqual(all.slice(5), ['Data Structures Quest · chapter 1, missions 1-4', 'Data Structures Quest · chapter 2, mission 2']);
+
+  assert.equal(await page.isDisabled('#b-steps > li:first-child .up'), true);
+  assert.equal(await page.isDisabled('#b-steps > li:last-child .down'), true);
+  assert.equal(await page.isDisabled('#b-steps > li:nth-child(2) .up'), false);
+  await page.click('#b-steps > li:nth-child(2) .up');
+  assert.deepEqual((await bsteps(page)).slice(0, 2), [all[1], all[0]]);
+  assert.ok(await inDraft(page), 'focus stays in the draft after Up');
+  await page.click('#b-steps > li:nth-child(1) .down');
+  assert.deepEqual(await bsteps(page), all);
+  assert.ok(await inDraft(page), 'focus stays in the draft after Down');
+  assert.match(await page.getAttribute('#b-steps > li:nth-child(3) .rm', 'aria-label'), /Data Structures Quest · chapters 2-4/);
+
+  await page.click('#b-steps > li:nth-child(3) .rm');
+  assert.deepEqual(await bsteps(page), all.filter((_, i) => i !== 2));
+  assert.ok(await inDraft(page), 'focus stays in the draft after Remove');
+  assert.equal(await page.evaluate(() => document.activeElement.classList.contains('rm')), true, 'focus moves to a neighbouring Remove button');
+  for (let n = 6; n > 0; n--) {
+    await page.click('#b-steps > li:last-child .rm');
+    assert.ok(await inDraft(page), 'focus stays in the draft after Remove');
+  }
+  assert.deepEqual(await bsteps(page), []);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'b-add');
+  await bAdd(page, 'shell-quest-v1', 'chapters', async () => {
+    await page.selectOption('#b-ch-from', '1');
+    await page.selectOption('#b-ch-to', '19');
+  });
+  assert.deepEqual(await bsteps(page), ['Shell Quest · chapters 1-19']);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses builder refuses bad input, an empty title and a step past the step limit with a message', async () => {
+  const { ctx, page, errors } = await OPEN_BUILDER();
+  const refused = async (text) => {
+    assert.equal(await bstatus(page), text);
+    assert.deepEqual(await bsteps(page), []);
+    assert.equal(await status(page), '', 'the learner status stays empty');
+  };
+  await bAdd(page, 'shell-quest-v1', 'tier', async () => {
+    await page.selectOption('#b-tier-from', 'intermediate');
+    await page.selectOption('#b-tier-to', 'beginner');
+  });
+  await refused('The last tier comes before the first tier.');
+  await bAdd(page, 'shell-quest-v1', 'chapters', async () => {
+    await page.selectOption('#b-ch-from', '5');
+    await page.selectOption('#b-ch-to', '2');
+  });
+  await refused('The last chapter comes before the first chapter.');
+  for (const text of ['', 'abc', '0', '1-']) {
+    await bAdd(page, 'ds-quest-v1', 'flat', async () => { await page.fill('#b-flat', text); });
+    await refused('Mission numbers look like 1-4,7,10.');
+  }
+  await bAdd(page, 'ds-quest-v1', 'flat', async () => { await page.fill('#b-flat', '27'); });
+  await refused('Mission 27 is past the end of this quest (it has 26).');
+  await bAdd(page, 'shell-quest-v1', 'missions', async () => {
+    await page.selectOption('#b-ch', '2');
+    for (const m of await page.$$('#b-missions input:checked')) await m.uncheck();
+  });
+  await refused('Check at least one mission.');
+
+  const odd = await page.evaluate(() => Array.from({ length: 83 }, (_, i) => 2 * i + 1).join(','));
+  const limit = await page.evaluate(() => Courses.LIMITS.steps);
+  await bAdd(page, 'script-quest-v1', 'flat', async () => { await page.fill('#b-flat', odd); });
+  await bAdd(page, 'script-quest-v1', 'flat', async () => { await page.fill('#b-flat', odd); });
+  assert.equal((await bsteps(page)).length, 166);
+  await page.click('#b-add');
+  assert.equal(await bstatus(page), `A course can have at most ${limit} steps.`);
+  assert.equal((await bsteps(page)).length, 166, 'the refused add changes nothing');
+  assert.equal(await status(page), '');
+
+  const NO_TITLE = 'The course needs a title.';
+  let downloads = 0;
+  page.on('download', () => { downloads++; });
+  await page.click('#b-download');
+  await until(async () => (await bstatus(page)) === NO_TITLE);
+  await page.$eval('#b-status', e => { e.textContent = ''; });
+  await page.click('#b-copy-link');
+  await until(async () => (await bstatus(page)) === NO_TITLE);
+  await page.waitForTimeout(300);
+  assert.equal(downloads, 0);
+  assert.equal(await page.inputValue('#b-link'), '');
+  assert.equal(await status(page), '');
+  await page.fill('#b-title', 'Titled');
+  assert.equal(await bstatus(page), '', 'a new title clears the old message');
+  await page.$eval('#b-status', e => { e.textContent = 'old message'; });
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#b-download')]);
+  assert.match(dl.suggestedFilename(), /^titled-[a-z0-9]{4}\.course\.json$/);
+  assert.equal(await bstatus(page), '', 'a saved file clears the message');
+  await page.$eval('#b-status', e => { e.textContent = 'old message'; });
+  await page.click('#b-copy-link');
+  await until(async () => (await page.inputValue('#b-link')) !== '');
+  assert.equal(await bstatus(page), '', 'a made link clears the message');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+async function bReady(page, title = 'Share me', quest = 'shell-quest-v1') {
+  await bAdd(page, quest, 'whole');
+  await page.fill('#b-title', title);
+}
+
+test('courses builder keeps Download and Copy link disabled until a step exists', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(mkCourse('stored-course')));
+  await page.waitForSelector('#download');
+  await page.click('#tab-build');
+  const dupes = () => page.evaluate(() => {
+    const ids = [...document.querySelectorAll('[id]')].map(e => e.id);
+    return ids.filter((id, i) => ids.indexOf(id) !== i);
+  });
+  const off = () => page.evaluate(() => ['b-download', 'b-copy-link'].map(id => document.getElementById(id).disabled));
+  assert.deepEqual(await off(), [true, true]);
+  assert.equal(await page.textContent('#b-hint'), 'Add a step first.');
+  assert.deepEqual(await dupes(), []);
+  await bAdd(page, 'shell-quest-v1', 'whole');
+  assert.deepEqual(await off(), [false, false]);
+  assert.equal(await page.$('#b-hint'), null);
+  assert.deepEqual(await dupes(), []);
+  await page.click('#b-steps > li .rm');
+  assert.deepEqual(await off(), [true, true]);
+  assert.equal(await page.textContent('#b-hint'), 'Add a step first.');
+  assert.equal(await page.isDisabled('#download'), false);
+  assert.equal(await page.isDisabled('#copy-link'), false);
+  await page.click('#tab-courses');
+  await page.$eval('#status', e => { e.textContent = 'keep me'; });
+  await Promise.all([page.waitForEvent('download'), page.click('#download')]);
+  await page.click('#copy-link');
+  await until(async () => (await page.inputValue('#link')) !== '');
+  assert.equal(await page.textContent('#status'), 'keep me');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses builder carries markup in a title and note as text through the file and the learner tab', async () => {
+  const { ctx, page, errors } = await OPEN_BUILDER();
+  const TITLE = '<img src=x onerror=alert(1)>', NOTE = '<b>x</b>';
+  await bReady(page, TITLE);
+  await page.$eval('#b-status', e => { e.textContent = 'old message'; });
+  await bAdd(page, 'script-quest-v1', 'whole');
+  assert.equal(await bstatus(page), '', 'an added step clears the message');
+  await page.$eval('#b-status', e => { e.textContent = 'old message'; });
+  await page.fill('#b-note', NOTE);
+  assert.equal(await bstatus(page), '', 'a note edit clears the message');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#b-download')]);
+  const file = path.join(tmp, 'markup.course.json');
+  await dl.saveAs(file);
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(saved.title, TITLE);
+  assert.equal(saved.note, NOTE);
+  assert.equal(await page.$('#b-steps img, #b-steps b'), null);
+  const idFor = async title => {
+    await page.fill('#b-title', title);
+    const [d] = await Promise.all([page.waitForEvent('download'), page.click('#b-download')]);
+    return JSON.parse(fs.readFileSync(await d.path(), 'utf8')).id;
+  };
+  assert.match(await idFor('!!!'), /^course-[a-z0-9]{4}$/);
+  const long = await idFor('abcdefghi '.repeat(6));
+  assert.match(long, /^[a-z0-9]+(-[a-z0-9]+)*-[a-z0-9]{4}$/);
+  assert.ok(long.length <= 35 && long.length >= 3, long);
+  assert.doesNotMatch(long, /--/);
+  await page.fill('#b-title', TITLE);
+  await page.click('#tab-courses');
+  await page.setInputFiles('#file', file);
+  await page.waitForSelector('#view h2');
+  assert.equal(await page.textContent('#view h2'), TITLE);
+  assert.equal(await page.textContent('#view .note'), NOTE);
+  assert.equal(await page.$('#view img, #view b'), null);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses builder warns when the link is too long and still offers the file', async () => {
+  const noCompression = c => c.addInitScript(() => { delete window.CompressionStream; });
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, noCompression);
+  await page.click('#tab-build');
+  const odd = Array.from({ length: 69 }, (_, i) => 2 * i + 1).join(',');
+  await bAdd(page, 'shell-quest-v1', 'flat', async () => { await page.fill('#b-flat', odd); });
+  assert.equal((await bsteps(page)).length, 69);
+  await page.fill('#b-title', 'Long one');
+  await page.click('#b-copy-link');
+  await until(async () => (await page.inputValue('#b-link')) !== '');
+  assert.ok((await page.inputValue('#b-link')).length > await page.evaluate(() => Courses.LINK_WARN));
+  assert.equal(await page.textContent('#b-link-long'), 'Link too long, send the file instead.');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#b-download')]);
+  assert.equal(JSON.parse(fs.readFileSync(await dl.path(), 'utf8')).steps.length, 69);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses builder on file: fills the link and shows the warning', async () => {
+  const { ctx, page, errors } = await open(`file://${ROOT}/courses/index.html`);
+  await page.click('#tab-build');
+  await bReady(page);
+  await page.click('#b-copy-link');
+  await until(async () => (await page.inputValue('#b-link')) !== '');
+  assert.match(await page.textContent('#b-link-warn'), /works only on this computer/);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses builder never writes storage or a quest save', async () => {
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, seedSaves);
+  const snap = () => page.evaluate(() => Object.fromEntries(Object.keys(localStorage).sort().map(k => [k, localStorage.getItem(k)])));
+  const before = await snap();
+  assert.ok(before['shell-quest-v1'] && before['ds-quest-v1']);
+  await page.click('#tab-build');
+  await bReady(page);
+  await Promise.all([page.waitForEvent('download'), page.click('#b-download')]);
+  await page.click('#b-copy-link');
+  await until(async () => (await page.inputValue('#b-link')) !== '');
+  assert.deepEqual(await snap(), before);
+  assert.equal(await read(page, COURSE_KEY), null);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('courses builder builds the example course and loads the file and the link on the learner tab', async () => {
+  const { ctx, page, errors } = await OPEN_BUILDER();
+  const dialogs = [];
+  page.on('dialog', d => dialogs.push(d.message()));
+  await bAdd(page, 'shell-quest-v1', 'tier', async () => {
+    await page.selectOption('#b-tier-from', 'beginner');
+    await page.selectOption('#b-tier-to', 'intermediate');
+  });
+  const range = await page.evaluate(() => { const t = CatalogNames.tiers['shell-quest-v1']; return t[0].first + '-' + t[1].last; });
+  assert.equal(range, '1-11');
+  assert.deepEqual(await bsteps(page), ['Shell Quest · chapters 1-11']);
+  await page.selectOption('#b-quest', 'ds-quest-v1');
+  await page.selectOption('#b-kind', 'flat');
+  await page.fill('#b-flat', '1-4,7,10,12-14');
+  assert.equal(await page.$$eval('#b-flat-preview li', l => l.length), 5);
+  await page.click('#b-add');
+  assert.equal((await bsteps(page)).length, 6);
+  await bAdd(page, 'script-quest-v1', 'whole');
+  await bAdd(page, 'typescript-quest-v1', 'whole');
+  await page.fill('#b-title', 'New teammate path');
+  await page.fill('#b-note', 'Start here.');
+  const want = [{ quest: 'shell-quest', chapters: '1-11' }, ...EXAMPLE_COURSE.steps.slice(1, 6), { quest: 'script-quest' }, { quest: 'typescript-quest' }];
+
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#b-download')]);
+  const file = path.join(tmp, 'builder-example.course.json');
+  await dl.saveAs(file);
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.match(saved.id, /^new-teammate-path-[a-z0-9]{4}$/);
+  assert.equal(dl.suggestedFilename(), saved.id + '.course.json');
+  assert.deepEqual(saved.steps, want);
+
+  await page.click('#b-copy-link');
+  await until(async () => (await page.inputValue('#b-link')) !== '');
+  const link = await page.inputValue('#b-link');
+  assert.ok(link.startsWith(`${base}/courses/#course=`), link);
+  assert.match(await page.textContent('#b-link-warn'), /works only on this computer/);
+  assert.equal(await page.textContent('#b-link-long'), '');
+  await page.setViewportSize({ width: 390, height: 800 });
+  assert.equal(await overflow(page), false, 'builder at 390px');
+
+  await page.click('#tab-courses');
+  await page.setInputFiles('#file', file);
+  await page.waitForSelector('#view ol.steps > li');
+  assert.deepEqual(await listed(page), ['New teammate path']);
+  assert.equal(await status(page), 'Added "New teammate path".');
+  assert.equal(await page.textContent('#view .overall'), '0 of 370 missions done');
+  const steps = await stepsOf(page);
+  assert.deepEqual(steps.map(s => s.count), ['0 of 81 done', '0 of 4 done', '0 of 1 done', '0 of 1 done', '0 of 1 done', '0 of 2 done', '0 of 166 done', '0 of 114 done']);
+  assert.deepEqual(steps.map(s => s.skip), [null, null, SKIP(2), SKIP(4), SKIP(5), SKIP(5), null, null]);
+  assert.ok(steps[0].label.endsWith(' · chapters 1-11'), steps[0].label);
+  assert.equal(await overflow(page), false, 'learner tab at 390px');
+
+  await page.click('#tab-build');
+  assert.equal(await page.isHidden('#panel-courses'), true);
+  await page.evaluate(h => { location.hash = h; }, new URL(link).hash);
+  await until(() => page.evaluate(() => location.hash === ''));
+  assert.equal(await page.isVisible('#panel-courses'), true, 'the learner tab came back');
+  assert.equal(await page.isHidden('#builder'), true);
+  assert.deepEqual(dialogs, ['Replace the stored course?']);
+  assert.deepEqual(await listed(page), ['New teammate path']);
+  assert.deepEqual(await storedCourses(page), [saved]);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+// Deep links: `<quest>/#at=<chapter>.<mission>` (1-based) opens that mission; anything else in the hash is ignored.
+// One row per quest. `eyebrow(c, m)` is the quest's own heading pattern.
+const eyebrowOf = (c, m) => new RegExp(`^Chapter ${c} · Mission ${m} of \\d+$`);
+const DEEP_LINKS = [
+  { slug: 'ds', key: 'ds-quest-v1', eyebrow: eyebrowOf, tabbed: true, trap: { tab: 'fire', free: { code: 'let x = 1' } }, noWriteOnBadHash: false },
+  { slug: 'python', key: 'python-quest-v1', eyebrow: eyebrowOf, tabbed: true, trap: { tab: 'fire', free: { code: 'x = 1' } }, noWriteOnBadHash: false },
+  { slug: 'net', key: 'net-quest-v1', eyebrow: eyebrowOf, tabbed: true, trap: { tab: 'fire' }, noWriteOnBadHash: true },
+  { slug: 'rust', key: 'rust-quest-v1', eyebrow: eyebrowOf, tabbed: true, trap: { tab: 'fire' }, noWriteOnBadHash: false },
+  { slug: 'agent', key: 'agent-quest-v1', eyebrow: eyebrowOf, tabbed: true, trap: { tab: 'fire' }, noWriteOnBadHash: false },
+  // C++ saves no tab, keys `done` as `ch-mi`, and its eyebrow carries the chapter name.
+  { slug: 'cpp', key: 'cpp-quest-v1', doneKey: '0-0', tabbed: false, trap: { inSandbox: true, sandbox: 'int main() {}' }, noWriteOnBadHash: false,
+    eyebrow: (c, m) => new RegExp(`^Chapter ${c} · ${CHAPTERS['cpp-quest-v1']()[c - 1].name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} · Mission ${m} of \\d+$`) },
+];
+async function deepLinkPage(row, hash, seed) {
+  const o = await open(`${base}/programming/${row.slug}-quest/${hash}`, { viewport: { width: 1280, height: 900 } }, seed &&
+    (c => c.addInitScript(([k, v]) => { if (!sessionStorage.seeded) { localStorage.setItem(k, v); sessionStorage.seeded = 1; } }, [row.key, JSON.stringify(seed)])));
+  await o.page.waitForSelector('#mission .eyebrow', { state: 'attached' });
+  o.eyebrowText = async () => (await o.page.textContent('#mission .eyebrow')).trim();
+  o.stored = async () => JSON.parse(await read(o.page, row.key));
+  o.tabSelected = tab => o.page.getAttribute(`.tabs button[data-tab="${tab}"]`, 'aria-selected');
+  return o;
+}
+for (const row of DEEP_LINKS) {
+  const name = `${row.slug}-quest deep-link`;
+  test(`${name}: #at=2.1 opens Chapter 2 · Mission 1 on a fresh save and drops the hash`, async () => {
+    const o = await deepLinkPage(row, '#at=2.1');
+    assert.match(await o.eyebrowText(), row.eyebrow(2, 1));
+    assert.equal(await o.page.evaluate(() => location.hash), '');
+    await until(async () => { const s = await o.stored(); return s && s.ch === 1 && s.mi === 0; });
+    assert.deepEqual((await o.stored()).done, {});
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: a bad hash is ignored`, async () => {
+    for (const hash of ['#at=99.1', '#at=2.99', '#at=0.1', '#at=2.0', '#at=2.x', '#at=1.2.3', '#at=', '#at=.',
+      '#at=4294967298.1', '#at=2%2E1', '#at=2.1&at=3.1', '#at=+2.1', '#at=2.1%20']) {
+      const o = await deepLinkPage(row, hash);
+      assert.match(await o.eyebrowText(), row.eyebrow(1, 1), hash);
+      if (row.noWriteOnBadHash) { await o.page.waitForTimeout(400); assert.equal(await read(o.page, row.key), null, hash); }
+      else assert.deepEqual((await o.stored())?.done ?? {}, {}, hash);
+      assert.deepEqual(o.errors, [], hash);
+      await o.ctx.close();
+    }
+  });
+
+  test(`${name}: a bad or empty hash keeps the saved position and tab`, async () => {
+    for (const hash of ['', '#at=99.1', '#at=0.1']) {
+      const o = await deepLinkPage(row, hash, { ch: 2, mi: 0, ...(row.tabbed && { tab: 'guide' }) });
+      assert.match(await o.eyebrowText(), row.eyebrow(3, 1), hash);
+      if (row.tabbed) assert.equal(await o.tabSelected('guide'), 'true', hash);
+      assert.deepEqual(o.errors, [], hash);
+      await o.ctx.close();
+    }
+  });
+
+  test(`${name}: a good hash beats a saved tab, free play or sandbox`, async () => {
+    const o = await deepLinkPage(row, '#at=2.1', { ch: 2, mi: 0, done: { [row.doneKey ?? '0.0']: true }, ...row.trap });
+    assert.match(await o.eyebrowText(), row.eyebrow(2, 1));
+    if (row.tabbed) assert.equal(await o.tabSelected('quest'), 'true');
+    await until(async () => { const s = await o.stored(); return s.ch === 1 && s.mi === 0; });
+    assert.deepEqual((await o.stored()).done, { [row.doneKey ?? '0.0']: true });
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+}
+
+// Quests that save the open mission as `chap` and `cur[chap]` (no saved tab). The setup row names the hash whose
+// mission has a `pre:` line, the start of that line, and how long the page may take to print it.
+const DEEP_LINKS_CUR = [
+  { slug: 'script', key: 'script-quest-v1', doneKey: '0-0', setupHash: '#at=2.2', setupText: 'Set up for this mission: let coins', setupWait: 30000 },
+  { slug: 'typescript', key: 'typescript-quest-v1', doneKey: '0.0', setupHash: '#at=2.2', setupText: 'Set up for this mission: let mumbles', setupWait: 90000 },
+];
+for (const row of DEEP_LINKS_CUR) {
+  const name = `${row.slug}-quest deep-link`;
+  const counts = () => CHAPTERS[row.key]().map(c => c.missions.length);
+  const seedAt = { chap: 2, cur: { 2: 1 } };
+  const ignored = async (o, hash) => {
+    assert.match(await o.eyebrowText(), eyebrowOf(1, 1), hash);
+    const s = await o.stored();
+    assert.equal(s.chap, 0, hash);
+    assert.deepEqual(s.done, {}, hash);
+    assert.deepEqual(s.cur, {}, hash);
+    assert.deepEqual(o.errors, [], hash);
+    await o.ctx.close();
+  };
+
+  test(`${name}: #at=2.1 opens Chapter 2 · Mission 1 on a fresh save and drops the hash`, async () => {
+    const o = await deepLinkPage(row, '#at=2.1');
+    assert.match(await o.eyebrowText(), eyebrowOf(2, 1));
+    assert.equal(await o.page.evaluate(() => location.hash), '');
+    await until(async () => { const s = await o.stored(); return s && s.chap === 1 && s.cur['1'] === 0; });
+    assert.deepEqual((await o.stored()).done, {});
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: a bad hash is ignored`, async () => {
+    for (const hash of ['#at=99.1', '#at=2.99', '#at=0.1', '#at=2.0', '#at=2.x', '#at=1.2.3', '#at=', '#at=.',
+      '#at=4294967298.1', '#at=2%2E1', '#at=2.1&at=3.1', '#at=+2.1', '#at=2.1%20']) {
+      await ignored(await deepLinkPage(row, hash), hash);
+    }
+  });
+
+  test(`${name}: a bad or empty hash keeps the saved position`, async () => {
+    assert.ok(counts()[2] >= 2, 'the seed needs a second mission in chapter 3');
+    for (const hash of ['', '#at=99.1', '#at=0.1']) {
+      const o = await deepLinkPage(row, hash, seedAt);
+      assert.match(await o.eyebrowText(), eyebrowOf(3, 2), hash);
+      assert.deepEqual(o.errors, [], hash);
+      await o.ctx.close();
+    }
+  });
+
+  test(`${name}: a good hash beats a saved position and keeps other chapters' positions`, async () => {
+    const done = { [row.doneKey]: 1 };
+    const o = await deepLinkPage(row, '#at=2.1', { chap: 2, cur: { 1: 1, 2: 1 }, done });
+    assert.match(await o.eyebrowText(), eyebrowOf(2, 1));
+    await until(async () => (await o.stored()).chap === 1);
+    const s = await o.stored();
+    assert.equal(s.cur['1'], 0);
+    assert.equal(s.cur['2'], 1);
+    assert.deepEqual(s.done, done);
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: #at=<last chapter>.<last mission> opens the last mission`, async () => {
+    const n = counts().length, m = counts()[n - 1];
+    const o = await deepLinkPage(row, `#at=${n}.${m}`);
+    assert.equal(await o.eyebrowText(), `Chapter ${n} · Mission ${m} of ${m}`);
+    await until(async () => { const s = await o.stored(); return s.chap === n - 1 && s.cur[n - 1] === m - 1; });
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: one past the last chapter or the last mission is ignored`, async () => {
+    const n = counts().length, m = counts()[n - 1];
+    for (const hash of [`#at=${n + 1}.1`, `#at=${n}.${m + 1}`]) await ignored(await deepLinkPage(row, hash), hash);
+  });
+
+  test(`${name}: #fire and #guide still open their tabs`, async () => {
+    for (const tab of ['fire', 'guide']) {
+      const o = await deepLinkPage(row, `#${tab}`);
+      assert.equal(await o.tabSelected(tab), 'true', tab);
+      assert.equal(await o.page.evaluate(() => location.hash), `#${tab}`);
+      assert.deepEqual(o.errors, [], tab);
+      await o.ctx.close();
+    }
+  });
+
+  test(`${name}: ${row.setupHash} prints the setup line once`, async () => {
+    const o = await deepLinkPage(row, row.setupHash);
+    assert.match(await o.eyebrowText(), eyebrowOf(2, 2));
+    const lines = async () => ((await o.page.textContent('#screen')).split(row.setupText).length - 1);
+    await until(async () => (await lines()) > 0, row.setupWait);
+    // The absence of a second line cannot be awaited as a condition, so let a duplicate arrive.
+    await o.page.waitForTimeout(500);
+    assert.equal(await lines(), 1);
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: a reload after #at=2.1 stays on Chapter 2 · Mission 1`, async () => {
+    const o = await deepLinkPage(row, '#at=2.1');
+    await until(async () => { const s = await o.stored(); return s && s.chap === 1 && s.cur['1'] === 0; });
+    assert.equal(await o.page.evaluate(() => location.hash), '');
+    await o.page.reload();
+    await o.page.waitForSelector('#mission .eyebrow', { state: 'attached' });
+    assert.match(await o.eyebrowText(), eyebrowOf(2, 1));
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+}
+
+// Quests whose eyebrow can carry a steps or "done before" suffix and whose save must be complete to load.
+// The row names the tab hashes and the tab each opens, and the hash whose mission setup prints a line.
+const eyebrowSuffixed = (c, m, of = '\\d+') => new RegExp(`^Chapter ${c} · Mission ${m} of ${of}( · .*)?$`);
+const DEEP_LINKS_FULL = [
+  { slug: 'shell', key: 'shell-quest-v1', doneKey: '0.0', tabs: [['#guide', 'guide'], ['#fire', 'fire'], ['#quickfire', 'fire']],
+    setupHash: '#at=2.2', setupText: 'Set up for this mission: created the ~/camp folder' },
+  // `pinned`: a saved field a link must reset, as [seed value, value after the link].
+  // `setupRuns`: the app records each setup run in window.__hq.setups.
+  { slug: 'harbor', key: 'harbor-quest-v1', doneKey: '0.0', tabs: [['#guide', 'guide'], ['#fire', 'fire'], ['#puz', 'puz']],
+    setupHash: '#at=2.3', setupText: 'Set up for this mission, as if you had run: docker pull nginx',
+    pinned: { view: ['docker', 'auto'] }, setupRuns: true },
+];
+// The app's own first-load save, edited: it has every field the loader needs, so no field is made by hand.
+async function fullSave(row, edit) {
+  const o = await deepLinkPage(row, '');
+  await o.eyebrowText();
+  const save = JSON.parse(await read(o.page, row.key));
+  await o.ctx.close();
+  return edit(save);
+}
+for (const row of DEEP_LINKS_FULL) {
+  const name = `${row.slug}-quest deep-link`;
+  const chapters = () => CHAPTERS[row.key]();
+  const hashOf = o => o.page.evaluate(() => location.hash);
+  const given = hash => new URL(`http://x/${hash}`).hash;
+
+  test(`${name}: #at=2.1 opens Chapter 2 · Mission 1 on a fresh save and drops the hash`, async () => {
+    const o = await deepLinkPage(row, '#at=2.1');
+    assert.match(await o.eyebrowText(), eyebrowSuffixed(2, 1));
+    assert.equal(await hashOf(o), '');
+    await until(async () => { const s = await o.stored(); return s && s.ch === 1 && s.mi === 0; });
+    assert.deepEqual((await o.stored()).done, {});
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: a bad hash is ignored and left in the URL`, async () => {
+    for (const hash of ['#at=99.1', '#at=2.99', '#at=0.1', '#at=2.0', '#at=2.x', '#at=1.2.3', '#at=', '#at=.',
+      '#at=4294967298.1', '#at=2%2E1', '#at=2.1&at=3.1', '#at=+2.1', '#at=2.1%20']) {
+      const o = await deepLinkPage(row, hash);
+      assert.match(await o.eyebrowText(), eyebrowSuffixed(1, 1), hash);
+      assert.deepEqual((await o.stored()).done, {}, hash);
+      assert.equal(await hashOf(o), given(hash), hash);
+      assert.deepEqual(o.errors, [], hash);
+      await o.ctx.close();
+    }
+  });
+
+  test(`${name}: a bad or empty hash keeps the saved position`, async () => {
+    const seed = await fullSave(row, s => ({ ...s, ch: 2, mi: 0 }));
+    for (const hash of ['', '#at=99.1', '#at=0.1']) {
+      const o = await deepLinkPage(row, hash, seed);
+      assert.match(await o.eyebrowText(), eyebrowSuffixed(3, 1), hash);
+      assert.equal(await hashOf(o), given(hash), hash);
+      assert.deepEqual(o.errors, [], hash);
+      await o.ctx.close();
+    }
+  });
+
+  test(`${name}: a good hash beats a saved position and keeps done`, async () => {
+    const done = { [row.doneKey]: true };
+    const pinned = Object.entries(row.pinned ?? {});
+    const seed = await fullSave(row, s => ({ ...s, ch: 2, mi: 0, done, ...Object.fromEntries(pinned.map(([k, [v]]) => [k, v])) }));
+    const o = await deepLinkPage(row, '#at=2.1', seed);
+    assert.match(await o.eyebrowText(), eyebrowSuffixed(2, 1));
+    await until(async () => { const s = await o.stored(); return s.ch === 1 && s.mi === 0; });
+    assert.deepEqual((await o.stored()).done, done);
+    for (const [k, [, after]] of pinned) assert.equal((await o.stored())[k], after, k);
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: #at=<last chapter>.<last mission> opens the last mission`, async () => {
+    const n = chapters().length, m = chapters()[n - 1].missions.length;
+    const o = await deepLinkPage(row, `#at=${n}.${m}`);
+    assert.match(await o.eyebrowText(), eyebrowSuffixed(n, m, m));
+    await until(async () => { const s = await o.stored(); return s.ch === n - 1 && s.mi === m - 1; });
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: one past the last chapter or the last mission is ignored`, async () => {
+    const n = chapters().length, m = chapters()[n - 1].missions.length;
+    for (const hash of [`#at=${n + 1}.1`, `#at=${n}.${m + 1}`]) {
+      const o = await deepLinkPage(row, hash);
+      assert.match(await o.eyebrowText(), eyebrowSuffixed(1, 1), hash);
+      assert.deepEqual((await o.stored()).done, {}, hash);
+      assert.equal(await hashOf(o), given(hash), hash);
+      assert.deepEqual(o.errors, [], hash);
+      await o.ctx.close();
+    }
+  });
+
+  test(`${name}: ${row.tabs.map(([h]) => h).join(', ').replace(/, ([^,]*)$/, ' and $1')} still open their tabs`, async () => {
+    for (const [hash, tab] of row.tabs) {
+      const o = await deepLinkPage(row, hash);
+      assert.equal(await o.tabSelected(tab), 'true', hash);
+      assert.equal(await hashOf(o), hash, hash);
+      assert.deepEqual(o.errors, [], hash);
+      await o.ctx.close();
+    }
+  });
+
+  test(`${name}: ${row.setupHash} prints the setup line once`, async () => {
+    const o = await deepLinkPage(row, row.setupHash);
+    const [c, m] = row.setupHash.slice(4).split('.');
+    assert.match(await o.eyebrowText(), eyebrowSuffixed(c, m));
+    // Boot is synchronous, so the line is already there: no wait.
+    assert.equal((await o.page.textContent('#screen')).split(row.setupText).length - 1, 1);
+    if (row.setupRuns) assert.equal(await o.page.evaluate(() => window.__hq.setups.length), 1);
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: a reload after #at=2.1 stays on Chapter 2 · Mission 1`, async () => {
+    const o = await deepLinkPage(row, '#at=2.1');
+    await until(async () => { const s = await o.stored(); return s && s.ch === 1 && s.mi === 0; });
+    assert.equal(await hashOf(o), '');
+    await o.page.reload();
+    await o.page.waitForSelector('#mission .eyebrow', { state: 'attached' });
+    assert.match(await o.eyebrowText(), eyebrowSuffixed(2, 1));
+    const s = await o.stored();
+    assert.ok(s.ch === 1 && s.mi === 0);
+    assert.equal(await hashOf(o), '');
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: a negative chapter in the hash is ignored and left in the URL`, async () => {
+    const o = await deepLinkPage(row, '#at=-1.1');
+    assert.match(await o.eyebrowText(), eyebrowSuffixed(1, 1));
+    assert.deepEqual((await o.stored()).done, {});
+    assert.equal(await hashOf(o), '#at=-1.1');
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+}
+
+test('shell-quest deep-link: the welcome-back line names the linked chapter', async () => {
+  const row = DEEP_LINKS_FULL.find(r => r.slug === 'shell');
+  const seed = await fullSave(row, s => ({ ...s, hist: ['pwd'] }));
+  const o = await deepLinkPage(row, '#at=2.1', seed);
+  assert.match(await o.eyebrowText(), eyebrowSuffixed(2, 1));
+  const screen = await o.page.textContent('#screen');
+  assert.ok(screen.includes(`Welcome back. You are on chapter 2: ${CHAPTERS[row.key]()[1].name}.`), screen);
+  assert.ok(!screen.includes('chapter 1:'), screen);
+  assert.deepEqual(o.errors, []);
+  await o.ctx.close();
+});
+
+test('shell-quest deep-link: a link into another chapter sets that chapter up on a returning save', async () => {
+  const row = DEEP_LINKS_FULL.find(r => r.slug === 'shell');
+  // Only chapter 3's setup makes ~/camp/supplies/food; a plain first load has not run it.
+  const seed = await fullSave(row, s => s);
+  assert.ok(seed.seen);
+  assert.ok(!JSON.stringify(seed.fs).includes('"food":'));
+  const o = await deepLinkPage(row, '#at=3.1', seed);
+  assert.match(await o.eyebrowText(), eyebrowSuffixed(3, 1));
+  assert.ok(JSON.stringify((await o.stored()).fs).includes('"food":'));
+  assert.deepEqual(o.errors, []);
+  await o.ctx.close();
+});
+
+test('harbor-quest deep-link: #at=<Services chapter>.1 prints the chapter setup line once, after the welcome lines', async () => {
+  const row = DEEP_LINKS_FULL.find(r => r.slug === 'harbor');
+  const services = CHAPTERS[row.key]().findIndex(c => c.name === 'Services') + 1;
+  assert.ok(services > 0);
+  const o = await deepLinkPage(row, `#at=${services}.1`);
+  assert.match(await o.eyebrowText(), eyebrowSuffixed(services, 1));
+  const screen = await o.page.textContent('#screen');
+  const line = '(A web deployment with 3 replicas was created so this chapter has something to route to.)';
+  assert.equal(screen.split(line).length - 1, 1, screen);
+  assert.ok(screen.indexOf('Welcome to Harbor Quest') >= 0 && screen.indexOf('Welcome to Harbor Quest') < screen.indexOf(line), screen);
+  assert.deepEqual(o.errors, []);
+  await o.ctx.close();
 });
