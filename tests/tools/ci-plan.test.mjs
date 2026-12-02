@@ -4,6 +4,8 @@ import { scope, plan } from '../../tools/ci-plan.mjs';
 
 const repo = { all: ['cpp', 'ds', 'net', 'shell'], withTests: ['cpp', 'net', 'shell'] };
 const names = jobs => jobs.map(j => j.name);
+const CATALOG = 'tests/trophy/catalog.test.mjs';
+const NAMES_DRIFT = 'tests/courses/names.test.mjs';
 
 test('docs-only changes run no test job', () => {
   assert.deepEqual(plan(['docs/a.md', 'README.md', '.claude/skills/x/SKILL.md', '.github/ISSUE_TEMPLATE/bug.yml'], repo), []);
@@ -22,19 +24,27 @@ test('shared code, tools, fixtures, config and unknown files select everything',
 test('a non-shell quest skips the other quests and every shell-only job, and re-checks the catalog', () => {
   const jobs = plan(['programming/net-quest/app.js'], repo);
   assert.deepEqual(names(jobs), ['engine tests (net, catalog)', 'browser smoke tests (net)']);
-  assert.deepEqual(jobs[0].args, ['--test', 'tests/net/*.test.mjs', 'tests/trophy/catalog.test.mjs']);
+  assert.deepEqual(jobs[0].args, ['--test', 'tests/net/*.test.mjs', CATALOG, NAMES_DRIFT]);
   assert.deepEqual(jobs[1].args, ['--test-skip-pattern=^(cpp|ds|shell)[- ]', 'tests/smoke.mjs']);
 });
 
 test('a quest without an engine test folder gets the catalog check and the browser job', () => {
   const jobs = plan(['programming/ds-quest/app.js'], repo);
   assert.deepEqual(names(jobs), ['engine tests (catalog)', 'browser smoke tests (ds)']);
-  assert.deepEqual(jobs[0].args, ['--test', 'tests/trophy/catalog.test.mjs']);
+  assert.deepEqual(jobs[0].args, ['--test', CATALOG, NAMES_DRIFT]);
+});
+
+test('a change to one quest chapter file runs the names drift test', () => {
+  const jobs = plan(['programming/net-quest/content/ch-1-layers.js'], repo);
+  assert.equal(jobs[0].name, 'engine tests (net, catalog)');
+  assert.ok(jobs[0].args.includes(NAMES_DRIFT));
+  assert.equal(jobs[0].browser, false);
 });
 
 test('shell changes add the full course and golden jobs, and the smoke job leaves the course to them', () => {
   const jobs = plan(['programming/shell-quest/engine/interp.js'], repo);
   assert.deepEqual(names(jobs), ['engine tests (shell, catalog)', 'browser smoke tests (shell)', 'shell-quest full course', 'shell-quest golden']);
+  assert.deepEqual(jobs[0].args, ['--test', 'tests/shell/*.test.mjs', CATALOG, NAMES_DRIFT]);
   assert.deepEqual(jobs[1].args, ['--test-skip-pattern=^(cpp|ds|net)[- ]', '--test-skip-pattern=^shell-quest full course', 'tests/smoke.mjs']);
   assert.deepEqual(jobs[2].args, ['--test-name-pattern=^shell-quest full course', 'tests/smoke.mjs']);
 });
@@ -76,19 +86,25 @@ test('the courses folder and its test folder select courses', () => {
   assert.deepEqual(scope(['courses/app.js', 'programming/net-quest/app.js']), ['courses', 'net']);
 });
 
-test('a courses change runs its engine tests and the catalog, and skips every quest smoke test', () => {
+test('a courses change runs its engine tests and the catalog, lists the names test only through the glob, and skips every quest smoke test', () => {
   for (const f of ['courses/app.js', 'tests/courses/x.test.mjs']) {
     const jobs = plan([f], withCourses);
     assert.deepEqual(names(jobs), ['engine tests (courses, catalog)', 'browser smoke tests (courses)'], f);
-    assert.deepEqual(jobs[0].args, ['--test', 'tests/courses/*.test.mjs', 'tests/trophy/catalog.test.mjs'], f);
+    assert.deepEqual(jobs[0].args, ['--test', 'tests/courses/*.test.mjs', CATALOG], f);
+    assert.ok(!jobs[0].args.includes(NAMES_DRIFT), f);
     assert.deepEqual(jobs[1].args, ['--test-skip-pattern=^(cpp|ds|net|shell)[- ]', 'tests/smoke.mjs'], f);
   }
 });
 
-test('a courses change without a tests/courses folder runs only the catalog check', () => {
+test('a courses and quest change lists the names test only through the courses glob', () => {
+  const jobs = plan(['courses/app.js', 'programming/net-quest/app.js'], withCourses);
+  assert.deepEqual(jobs[0].args, ['--test', 'tests/courses/*.test.mjs', 'tests/net/*.test.mjs', CATALOG]);
+});
+
+test('a courses change without a tests/courses folder runs the catalog and names checks', () => {
   const jobs = plan(['courses/app.js'], { ...withCourses, withTests: ['cpp', 'net', 'shell'] });
   assert.deepEqual(names(jobs)[0], 'engine tests (catalog)');
-  assert.deepEqual(jobs[0].args, ['--test', 'tests/trophy/catalog.test.mjs']);
+  assert.deepEqual(jobs[0].args, ['--test', CATALOG, NAMES_DRIFT]);
 });
 
 test('a quest change skips the courses smoke tests', () => {
