@@ -6661,3 +6661,70 @@ test('courses quest page requests no courses or catalog-names file', async () =>
   assert.deepEqual(errors, []);
   await ctx.close();
 });
+
+// Deep links: `<quest>/#at=<chapter>.<mission>` (1-based) opens that mission; anything else in the hash is ignored.
+// One row per quest. `eyebrow(c, m)` is the quest's own heading pattern.
+const eyebrowOf = (c, m) => new RegExp(`^Chapter ${c} · Mission ${m} of \\d+$`);
+const DEEP_LINKS = [
+  { slug: 'ds', key: 'ds-quest-v1', eyebrow: eyebrowOf, tabbed: true, trap: { tab: 'fire', free: { code: 'let x = 1' } }, noWriteOnBadHash: false },
+  { slug: 'python', key: 'python-quest-v1', eyebrow: eyebrowOf, tabbed: true, trap: { tab: 'fire', free: { code: 'x = 1' } }, noWriteOnBadHash: false },
+  { slug: 'net', key: 'net-quest-v1', eyebrow: eyebrowOf, tabbed: true, trap: { tab: 'fire' }, noWriteOnBadHash: true },
+  { slug: 'rust', key: 'rust-quest-v1', eyebrow: eyebrowOf, tabbed: true, trap: { tab: 'fire' }, noWriteOnBadHash: false },
+  { slug: 'agent', key: 'agent-quest-v1', eyebrow: eyebrowOf, tabbed: true, trap: { tab: 'fire' }, noWriteOnBadHash: false },
+  // C++ saves no tab, keys `done` as `ch-mi`, and its eyebrow carries the chapter name.
+  { slug: 'cpp', key: 'cpp-quest-v1', doneKey: '0-0', tabbed: false, trap: { inSandbox: true, sandbox: 'int main() {}' }, noWriteOnBadHash: false,
+    eyebrow: (c, m) => new RegExp(`^Chapter ${c} · ${CHAPTERS['cpp-quest-v1']()[c - 1].name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} · Mission ${m} of \\d+$`) },
+];
+async function deepLinkPage(row, hash, seed) {
+  const o = await open(`${base}/programming/${row.slug}-quest/${hash}`, { viewport: { width: 1280, height: 900 } }, seed &&
+    (c => c.addInitScript(([k, v]) => { if (!sessionStorage.seeded) { localStorage.setItem(k, v); sessionStorage.seeded = 1; } }, [row.key, JSON.stringify(seed)])));
+  await o.page.waitForSelector('#mission .eyebrow', { state: 'attached' });
+  o.eyebrowText = async () => (await o.page.textContent('#mission .eyebrow')).trim();
+  o.stored = async () => JSON.parse(await read(o.page, row.key));
+  o.tabSelected = tab => o.page.getAttribute(`.tabs button[data-tab="${tab}"]`, 'aria-selected');
+  return o;
+}
+for (const row of DEEP_LINKS) {
+  const name = `${row.slug}-quest deep-link`;
+  test(`${name}: #at=2.1 opens Chapter 2 · Mission 1 on a fresh save and drops the hash`, async () => {
+    const o = await deepLinkPage(row, '#at=2.1');
+    assert.match(await o.eyebrowText(), row.eyebrow(2, 1));
+    assert.equal(await o.page.evaluate(() => location.hash), '');
+    await until(async () => { const s = await o.stored(); return s && s.ch === 1 && s.mi === 0; });
+    assert.deepEqual((await o.stored()).done, {});
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+
+  test(`${name}: a bad hash is ignored`, async () => {
+    for (const hash of ['#at=99.1', '#at=2.99', '#at=0.1', '#at=2.0', '#at=2.x', '#at=1.2.3', '#at=', '#at=.',
+      '#at=4294967298.1', '#at=2%2E1', '#at=2.1&at=3.1', '#at=+2.1', '#at=2.1%20']) {
+      const o = await deepLinkPage(row, hash);
+      assert.match(await o.eyebrowText(), row.eyebrow(1, 1), hash);
+      if (row.noWriteOnBadHash) { await o.page.waitForTimeout(400); assert.equal(await read(o.page, row.key), null, hash); }
+      else assert.deepEqual((await o.stored())?.done ?? {}, {}, hash);
+      assert.deepEqual(o.errors, [], hash);
+      await o.ctx.close();
+    }
+  });
+
+  test(`${name}: a bad or empty hash keeps the saved position and tab`, async () => {
+    for (const hash of ['', '#at=99.1', '#at=0.1']) {
+      const o = await deepLinkPage(row, hash, { ch: 2, mi: 0, ...(row.tabbed && { tab: 'guide' }) });
+      assert.match(await o.eyebrowText(), row.eyebrow(3, 1), hash);
+      if (row.tabbed) assert.equal(await o.tabSelected('guide'), 'true', hash);
+      assert.deepEqual(o.errors, [], hash);
+      await o.ctx.close();
+    }
+  });
+
+  test(`${name}: a good hash beats a saved tab, free play or sandbox`, async () => {
+    const o = await deepLinkPage(row, '#at=2.1', { ch: 2, mi: 0, done: { [row.doneKey ?? '0.0']: true }, ...row.trap });
+    assert.match(await o.eyebrowText(), row.eyebrow(2, 1));
+    if (row.tabbed) assert.equal(await o.tabSelected('quest'), 'true');
+    await until(async () => { const s = await o.stored(); return s.ch === 1 && s.mi === 0; });
+    assert.deepEqual((await o.stored()).done, { [row.doneKey ?? '0.0']: true });
+    assert.deepEqual(o.errors, []);
+    await o.ctx.close();
+  });
+}
