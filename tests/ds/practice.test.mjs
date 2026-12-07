@@ -312,7 +312,7 @@ test('expanders: the real ones run through the walk and a runner on a block', ()
   assert.deepEqual(statuses(run('js', 'function f(xs){return xs.slice(1)}', blk)), ['wrong']);
 });
 
-test('walk #312: the nothing rule runs on each expanded case, and names the slot', () => {
+test('checkBlock: the nothing rule runs on each expanded generator case, and names the slot', () => {
   const blk = (ret, type, ex) => [{ nothing: -1, fn: { name: 'f', sig: sig([['xs', type]], ret), tests: [{ args: [ramp], want: 0 }] } }, { ramp: () => ex }];
   const [ints, fakeInts] = blk('int', 'ints', [3, -1, 4]);
   assert.throws(() => P.checkBlock(ints, 'practice', fakeInts), /fn test 0 \(expanded\) arg 0: the nothing value -1 is used as an input/);
@@ -325,7 +325,7 @@ test('walk #312: the nothing rule runs on each expanded case, and names the slot
   assert.doesNotThrow(() => P.checkBlock(ok, 'practice', fakeOk));
 });
 
-test('walk #313: a generator whose output changes between expansions is rejected', () => {
+test('checkBlock: a generator whose output changes between expansions is rejected', () => {
   const blk = FN([{ args: [{ gen: 'ramp', n: 2 }, 1], want: 2 }]);
   let calls = 0;
   assert.throws(() => P.checkBlock(blk, 'practice', { ramp: () => [calls++, 1] }), /fn test 0: generator is not deterministic/);
