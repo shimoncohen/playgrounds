@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { scope, plan } from '../../tools/ci-plan.mjs';
+
+const cli = fileURLToPath(new URL('../../tools/ci-plan.mjs', import.meta.url));
+const changed = (...args) => spawnSync(process.execPath, [cli, 'changed', ...args], { encoding: 'utf8' });
 
 const repo = { all: ['cpp', 'ds', 'net', 'shell'], withTests: ['cpp', 'net', 'shell'] };
 const names = jobs => jobs.map(j => j.name);
@@ -66,4 +71,15 @@ test('the smoke skip pattern catches every way a quest names its tests, and noth
   const re = new RegExp(skip.replace('--test-skip-pattern=', ''));
   for (const n of ['shell-quest loads cleanly', 'math hub loads cleanly', 'math-algebra: missions open their scene', 'math-arithmetic loads cleanly']) assert.match(n, re, n);
   for (const n of ['net-quest loads cleanly', 'landing page sums Math XP', 'theme button cycles auto, light, dark', 'mathematics']) assert.doesNotMatch(n, re, n);
+});
+
+test('changed with no change since the base runs no job and passes', () => {
+  const r = changed('HEAD');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '');
+});
+
+test('changed without a base, or with one git cannot resolve, exits 2', () => {
+  assert.equal(changed().status, 2);
+  assert.equal(changed('no-such-ref-xyz').status, 2);
 });
