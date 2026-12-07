@@ -14,6 +14,8 @@ const D = sandbox.DSQ, V = D.visual, CH = D.CH;
 const same = (a, b, m) => assert.deepStrictEqual(JSON.parse(JSON.stringify(a)), b, m);
 const read = f => fs.readFileSync(path.join(DIR, f), 'utf8');
 const fresh = () => new Function(`${read('app.js').match(/function fresh\(\)\{.*\}/)[0]};return fresh()`)();
+// totalDone is private to app.js's IIFE, so pull its line out and run it against S and CH.
+const totalDone = (S, ci) => new Function('S', 'CH', `${read('app.js').match(/const totalDone=[^\n]*/)[0]};return totalDone`)(S, CH)(ci);
 const progress = () => new Function('window', `${read('index.html').match(/<script>(window\.PROGRESS=.*?)<\/script>/)[1]};return window.PROGRESS`)({});
 const ids = CH.flatMap((c, ci) => c.missions.map((_, mi) => `${ci}.${mi}`));
 const visualIds = ids.filter(id => CH[+id.split('.')[0]].missions[+id.split('.')[1]].visual);
@@ -47,9 +49,15 @@ describe('an old save', () => {
 
   it('shows every mission done, per chapter, and opens step 2 on the visual ones', () => {
     const S = old();
-    same(CH.map((c, ci) => c.missions.filter((_, mi) => S.done[`${ci}.${mi}`]).length), [5, 4, 3, 4, 5, 5]);
+    same(CH.map((_, ci) => totalDone(S, ci)), [5, 4, 3, 4, 5, 5]);
     assert.ok(visualIds.length >= 2);
     for (const id of visualIds) assert.equal(V.stepOf(S, CH[at(id)[0]].missions[at(id)[1]], id), 2, id);
+  });
+
+  it('counts one less when a mission is undone', () => {
+    const S = old();
+    S.done['2.1'] = false;
+    same(CH.map((_, ci) => totalDone(S, ci)), [5, 4, 2, 4, 5, 5]);
   });
 
   it('a save without seen does not throw', () => {
