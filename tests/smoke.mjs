@@ -4040,6 +4040,29 @@ test('ds-quest practice page: a Python function that calls itself forever gives 
   await ctx.close();
 });
 
+test('ds-quest practice page: a quadratic answer on a speed mission shows the step-limit message on its slow row and does not finish the mission', async () => {
+  const { ctx, page, errors } = await dsPage({}, { ch: 4, mi: 4, seen: { '4.4': true } });
+  await page.locator('#code').waitFor();
+  const js = key => page.evaluate(k => DSQ.CH[4].missions[4].practice.langs.js[k], key);
+  const rows = await dsRun(page, await js('lazy'));
+  assert.equal(rows.length, 7, rows.join('|'));
+  assert.ok(rows.slice(0, 6).every(r => r.startsWith('✓ twoSum(')), rows.join('|'));
+  // The row label is clipped, so only its start and end are checked.
+  assert.ok(rows[6].startsWith('✗ twoSum(') && rows[6].endsWith(': the code ran for too many steps'), rows[6]);
+  assert.equal(await page.locator('#console .msg.err .h').count(), 0);
+  assert.equal(await page.locator('#console .msg.win').count(), 0);
+  assert.doesNotMatch(await page.textContent('#console'), /Mission complete/);
+  assert.equal((await dsSaved(page)).done?.['4.4'], undefined);
+  await page.fill('#code', await js('answer'));
+  await page.click('#run');
+  await until(async () => (await dsSaved(page)).done?.['4.4'] === true);
+  const done = await dsRows(page);
+  assert.equal(done.length, 7, done.join('|'));
+  assert.ok(done.every(r => r.startsWith('✓')), done.join('|'));
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test('ds-quest practice page: missions without a practice block show no language picker and keep Run', async () => {
   const { ctx, page, errors } = await dsPage({}, { ch: 0, mi: 0, done: DS_CH0_DONE, seen: { '0.3': true } });
   await dsInjectOpen(page, { title: 'Plain', goal: 'Run it.', explain: 'Fixture.', starter: '// go\n', answer: '// go\n' });
