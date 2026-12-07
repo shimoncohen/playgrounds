@@ -2,6 +2,7 @@
 //   git diff --name-only HEAD^1 HEAD | node tools/ci-plan.mjs   -> matrix for the changed parts
 //   node tools/ci-plan.mjs --all                                -> matrix for everything
 //   TASK='<matrix entry>' node tools/ci-plan.mjs run            -> runs one entry
+//   node tools/ci-plan.mjs changed <base>                       -> runs, in turn, every entry <base>...HEAD needs
 // Writes `matrix=<json>` to $GITHUB_OUTPUT when set, else prints it.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -66,6 +67,19 @@ function repoQuests() {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  if (process.argv[2] === 'changed') {
+    const base = process.argv[3];
+    if (!base) { process.stderr.write('usage: node tools/ci-plan.mjs changed <base>\n'); process.exit(2); }
+    const diff = spawnSync('git', ['diff', '--name-only', `${base}...HEAD`], { cwd: ROOT, encoding: 'utf8' });
+    if (diff.status !== 0) { process.stderr.write(diff.stderr); process.exit(2); }
+    let failed = false;
+    // Every job runs even after one fails, so one run reports every failure.
+    for (const job of plan(diff.stdout.split('\n').filter(Boolean), repoQuests())) {
+      process.stdout.write(`== ${job.name}\n`);
+      if (spawnSync(process.execPath, job.args, { stdio: 'inherit', cwd: ROOT }).status !== 0) failed = true;
+    }
+    process.exit(failed ? 1 : 0);
+  }
   if (process.argv[2] === 'run') {
     const { args } = JSON.parse(process.env.TASK);
     const r = spawnSync(process.execPath, args, { stdio: 'inherit', cwd: ROOT });

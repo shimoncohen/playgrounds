@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { scope, plan } from '../../tools/ci-plan.mjs';
+
+const cli = fileURLToPath(new URL('../../tools/ci-plan.mjs', import.meta.url));
+const changed = (...args) => spawnSync(process.execPath, [cli, 'changed', ...args], { encoding: 'utf8' });
 
 const repo = { all: ['cpp', 'ds', 'net', 'shell'], withTests: ['cpp', 'net', 'shell'] };
 const names = jobs => jobs.map(j => j.name);
@@ -125,4 +130,15 @@ test('the quest skip pattern catches courses tests by their name and nothing els
   const re = new RegExp(skip.replace('--test-skip-pattern=', ''));
   for (const n of ['courses loads a course file', 'courses builder downloads the file']) assert.match(n, re, n);
   for (const n of ['landing page lists Team courses', 'shell-quest full course', 'coursesX']) assert.doesNotMatch(n, re, n);
+});
+
+test('changed with no change since the base runs no job and passes', () => {
+  const r = changed('HEAD');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '');
+});
+
+test('changed without a base, or with one git cannot resolve, exits 2', () => {
+  assert.equal(changed().status, 2);
+  assert.equal(changed('no-such-ref-xyz').status, 2);
 });
