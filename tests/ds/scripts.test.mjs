@@ -11,7 +11,7 @@ const SRC = /\bsrc\s*=\s*(["'])(.*?)\1/i;
 
 const tagsOf = (html) => [...html.matchAll(TAG)].map((m) => ({ attrs: m[1], src: (SRC.exec(m[1]) || [])[2] })).filter((t) => t.src !== undefined);
 
-export function scriptProblems(html, files, disk) {
+function scriptProblems(html, files, disk) {
   const tags = tagsOf(html), srcs = tags.map((t) => t.src), out = [];
   const at = (s) => srcs.indexOf(s);
   const need = ['engine.js', '../python-quest/engine.js', '../cpp-quest/engine.js', ...files.filter((f) => f.startsWith('engine/')).map((f) => `../rust-quest/${f}`)];
