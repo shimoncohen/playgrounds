@@ -21,16 +21,23 @@
     }
   }
 
-  function questStats(q, save) {
-    const s = isObj(save) ? save : {};
-    const done = isObj(s.done) ? s.done : {};
-    const perChapter = q.missions.map(() => 0);
+  // 0-based [chapter, mission] pairs of the finished missions, in the order the save lists them.
+  function doneUnits(q, save) {
+    const done = isObj(save) && isObj(save.done) ? save.done : {};
+    const units = [];
     for (const k of Object.keys(done)) {
       const parts = k.split(q.sep);
       if (!done[k] || parts.length !== 2 || !INDEX.test(parts[0]) || !INDEX.test(parts[1])) continue;
       const c = +parts[0], m = +parts[1];
-      if (c < q.missions.length && m < q.missions[c]) perChapter[c]++;
+      if (c < q.missions.length && m < q.missions[c]) units.push([c, m]);
     }
+    return units;
+  }
+
+  function questStats(q, save) {
+    const s = isObj(save) ? save : {};
+    const perChapter = q.missions.map(() => 0);
+    for (const [c] of doneUnits(q, s)) perChapter[c]++;
     const missionsDone = sum(perChapter, n => n);
     const missionsTotal = sum(q.missions, n => n);
     return {
@@ -97,5 +104,5 @@
     a.title = 'Trophy Room, level ' + n;
   }
 
-  root.Trophies = { readSave, questStats, level, subjectStats, achievements, summary, labelButton };
+  root.Trophies = { readSave, doneUnits, questStats, level, subjectStats, achievements, summary, labelButton };
 })(typeof window !== 'undefined' ? window : globalThis);

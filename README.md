@@ -132,6 +132,7 @@ math/arithmetic/ math/algebra/ math/geometry/ math/trigonometry/
                         a track each: index.html + content.js (DOM-free chapters, quick-fire, guide) + app.js
 math/vendor/            committed third-party scripts for Math (KaTeX, math.js, MathLive, three.js), made only by tools/vendor-math.sh
 trophy-room/            the Trophy Room: index.html + style.css + app.js, rendered from shared/trophies.js
+courses/                the Team courses page: index.html + style.css + app.js, rendered from shared/courses.js
 tests/                  engine tests (Node; shell/, ds/, net/, math/, agent/, rust/ and trophy/), browser smoke + golden tests (Playwright), math scene and working-area browser tests
 tools/                  build.py (artifact bundler), publish_site.sh (gh-pages), vendor-math.sh (rebuilds math/vendor/)
 docs/                   guidelines, design specs, implementation plans
