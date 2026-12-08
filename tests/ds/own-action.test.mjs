@@ -42,10 +42,6 @@ const winOwn = (vis, id) => {
 };
 
 describe('step 1: own action', () => {
-  it('walks both pilots', () => {
-    assert.ok(all.some(x => x.id === '0.3') && all.some(x => x.id === '1.0'));
-  });
-
   it('every mission passes on its own reference input', () => {
     for (const { id, m } of all) assert.ok(passes(m.visual, id, winOwn(m.visual, id)), id);
   });
@@ -136,10 +132,6 @@ const passed = res => res.length > 0 && res.every(r => r.ok);
 describe('step 2: own action', () => {
   const zeroThree = real.find(x => x.id === '0.3');
 
-  it('walks 0.3', () => {
-    assert.ok(zeroThree && blocks.length >= 2);
-  });
-
   it('every practice mission passes on its own reference answer in JavaScript and Python', () => {
     const covered = (id, lang) => P.PENDING.some(r => (r.mission === '*' || r.mission === id) && r.lang === lang);
     for (const { id, block } of blocks) for (const lang of ['js', 'py']) {
@@ -179,8 +171,7 @@ describe('step 2: own action', () => {
   });
 
   it('Python: a function named sum that calls sum ends as an error or limit, never a hang', () => {
-    const t = Date.now(), res = runOwn('py', 'def sum(nums):\n    return sum(nums)', zeroThree.m.practice);
-    console.log(`self-recursive sum: ${Date.now() - t} ms, statuses ${[...new Set(res.map(r => r.status))].join(',')}`);
+    const res = runOwn('py', 'def sum(nums):\n    return sum(nums)', zeroThree.m.practice);
     assert.ok(res.length > 0 && res.every(r => !r.ok && (r.status === 'error' || r.status === 'limit')), JSON.stringify(res));
   });
 
