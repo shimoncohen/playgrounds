@@ -16,7 +16,7 @@ const CATALOG = 'tests/trophy/catalog.test.mjs';
 // Sections that live in a top-level folder of their own instead of programming/<name>-quest/.
 const SECTIONS = ['math'];
 // Changes here cannot affect a page or a test.
-const IGNORED = [/^docs\//, /\.md$/, /^LICENSE$/, /^\.claude\//, /^\.github\/ISSUE_TEMPLATE\//];
+const IGNORED = [/^docs\//, /\.md$/, /^LICENSE$/, /^\.claude\//];
 
 // Returns the quests a change touches, or null when it may touch anything (shared code, tools, fixtures, config).
 export function scope(files) {
