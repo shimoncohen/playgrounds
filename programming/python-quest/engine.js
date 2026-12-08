@@ -114,6 +114,7 @@ function getitem(c,k){
   throw new PyErr('TypeError',`'${tname(c)}' object is not subscriptable`)}
 
 /* ---------- format spec ---------- */
+function fixedEven(ax,n){if(n<100&&ax*2**(n+1)%2===1){const t=ax.toFixed(n+1).slice(0,n?-1:-2);if(+t[t.length-1]%2===0)return t}return ax.toFixed(n)}
 function fmtSpec(v,spec){if(!spec)return str(v);
   const m=/^(?:(.)?([<>^=]))?([+\- ])?(0)?(\d+)?([,_])?(?:\.(\d+))?([sdfeg%xXbo])?$/.exec(spec);
   if(!m)throw new PyErr('ValueError',`Invalid format specifier '${spec}'`);
@@ -121,8 +122,8 @@ function fmtSpec(v,spec){if(!spec)return str(v);
   const num=isNum(v);if(type&&type!=='s'&&!num)throw new PyErr('ValueError',`Unknown format code '${type}' for object of type '${tname(v)}'`);
   if(num){let x=toI(v);
     if(type==='d'){if(!isInt(x))throw new PyErr('ValueError',`Unknown format code 'd' for object of type 'float'`);s=(x<0n?-x:x).toString()}
-    else if(type==='f'||(prec!==undefined&&!type)){s=Math.abs(Number(x)).toFixed(prec===undefined?6:+prec)}
-    else if(type==='%'){s=(Math.abs(Number(x))*100).toFixed(prec===undefined?6:+prec)+'%'}
+    else if(type==='f'||(prec!==undefined&&!type)){s=fixedEven(Math.abs(Number(x)),prec===undefined?6:+prec)}
+    else if(type==='%'){s=fixedEven(Math.abs(Number(x))*100,prec===undefined?6:+prec)+'%'}
     else if(type==='e'){s=Math.abs(Number(x)).toExponential(prec===undefined?6:+prec).replace(/e([+-])(\d)$/,'e$10$2')}
     else if(type==='x'||type==='X'||type==='b'||type==='o'){s=(x<0n?-x:x).toString(type==='b'?2:type==='o'?8:16);if(type==='X')s=s.toUpperCase()}
     else s=isInt(x)?(x<0n?-x:x).toString():fmtFloat(Math.abs(x));
@@ -318,8 +319,11 @@ function needInt(v,fn){v=toI(v);if(!isInt(v))throw new PyErr('TypeError',`'${tna
 function argc(name,args,min,max){if(args.length<min)throw new PyErr('TypeError',`${name}() takes ${min===max?'exactly ':'at least '}${min} argument${min===1?'':'s'} (${args.length} given)`);
   if(max!==undefined&&args.length>max)throw new PyErr('TypeError',`${name}() takes at most ${max} argument${max===1?'':'s'} (${args.length} given)`)}
 function round(x,n){if(n===undefined||n===null){if(isInt(toI(x)))return toI(x);const f=Math.floor(x),d=x-f;let r=d>0.5?f+1:d<0.5?f:(f%2===0?f:f+1);return BigInt(r)}
-  n=Number(toI(n));if(isInt(toI(x))){if(n>=0)return toI(x);const p=10n**BigInt(-n);const q=toI(x);return (q*1n+(q>=0n?p/2n:-p/2n))/p*p}
-  const s=Number(x).toFixed(Math.max(0,n));return n>=0?parseFloat(s):Math.round(x/10**-n)*10**-n}
+  n=Number(toI(n));const xi=toI(x);if(isInt(xi)){return n>=0?xi:roundInt(xi,n)}
+  if(n>=0){const r=parseFloat(fixedEven(Math.abs(x),n));return x<0?-r:r}
+  if(Number.isInteger(x)){const r=Number(roundInt(BigInt(x),n));return x<0&&r===0?-0:r}
+  return Math.round(x/10**-n)*10**-n}
+function roundInt(q,n){const p=10n**BigInt(-n),f=floordiv(q,p),c=2n*(q-f*p)-p;return (f+(c>0n||(c===0n&&f%2n!==0n)?1n:0n))*p}
 function minmax(name,args,kw,I,sign){let items=args.length===1?arr(args[0]):args;const key=kw.key&&kw.key!==null?kw.key:null;
   if(!items.length){if('default' in kw)return kw.default;throw new PyErr('ValueError',`${name}() arg is an empty sequence`)}
   let best=items[0],bk=key?I.call(key,[best]):best;for(const x of items.slice(1)){const k=key?I.call(key,[x]):x;if(cmp(k,bk,'<')*sign>0){best=x;bk=k}}return best}
