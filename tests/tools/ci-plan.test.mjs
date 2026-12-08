@@ -11,7 +11,12 @@ const repo = { all: ['cpp', 'ds', 'net', 'shell'], withTests: ['cpp', 'net', 'sh
 const names = jobs => jobs.map(j => j.name);
 
 test('docs-only changes run no test job', () => {
-  assert.deepEqual(plan(['docs/a.md', 'README.md', '.claude/skills/x/SKILL.md', '.github/ISSUE_TEMPLATE/bug.yml'], repo), []);
+  assert.deepEqual(plan(['docs/a.md', 'README.md', '.claude/skills/x/SKILL.md', 'LICENSE'], repo), []);
+});
+
+test('an issue-form-only change runs the full suite, since the issue-forms test reads the forms', () => {
+  assert.equal(scope(['.github/ISSUE_TEMPLATE/bug.yml']), null);
+  assert.deepEqual(names(plan(['.github/ISSUE_TEMPLATE/bug.yml'], repo)), names(plan(null, repo)));
 });
 
 test('quest folders and their test folders select that quest', () => {
@@ -20,7 +25,7 @@ test('quest folders and their test folders select that quest', () => {
 });
 
 test('shared code, tools, fixtures, config and unknown files select everything', () => {
-  for (const f of ['shared/how.js', 'index.html', 'programming/index.html', 'tools/build.py', 'tests/fixtures/shell-corpus.json', 'tests/smoke.mjs', 'tests/tools/x.test.mjs', 'package.json', '.github/workflows/ci.yml', 'commitlint.config.mjs', 'tests/trophy/trophies.test.mjs', 'trophy-room/app.js'])
+  for (const f of ['shared/how.js', 'index.html', 'programming/index.html', 'tools/build.py', 'tests/fixtures/shell-corpus.json', 'tests/smoke.mjs', 'tests/tools/x.test.mjs', 'package.json', '.github/workflows/ci.yml', '.github/ISSUE_TEMPLATE/bug.yml', 'commitlint.config.mjs', 'tests/trophy/trophies.test.mjs', 'trophy-room/app.js'])
     assert.equal(scope(['programming/net-quest/app.js', f]), null, f);
 });
 
