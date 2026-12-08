@@ -1,11 +1,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { scope, plan } from '../../tools/ci-plan.mjs';
 
 const cli = fileURLToPath(new URL('../../tools/ci-plan.mjs', import.meta.url));
-const changed = (...args) => spawnSync(process.execPath, [cli, 'changed', ...args], { encoding: 'utf8' });
 
 const repo = { all: ['cpp', 'ds', 'net', 'shell'], withTests: ['cpp', 'net', 'shell'] };
 const names = jobs => jobs.map(j => j.name);
@@ -73,13 +75,92 @@ test('the smoke skip pattern catches every way a quest names its tests, and noth
   for (const n of ['net-quest loads cleanly', 'landing page sums Math XP', 'theme button cycles auto, light, dark', 'mathematics']) assert.doesNotMatch(n, re, n);
 });
 
-test('changed with no change since the base runs no job and passes', () => {
-  const r = changed('HEAD');
-  assert.equal(r.status, 0, r.stderr);
-  assert.equal(r.stdout, '');
+// A throwaway repo holding a copy of the script, so `changed` sees a tree the test controls.
+// Its jobs fail (no tests/smoke.mjs), so tests read the `== <job>` lines, never the exit status.
+const who = { GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' };
+const env = { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', ...who };
+function fixture(t) {
+  const dir = mkdtempSync(join(tmpdir(), 'ci-plan-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...a) => execFileSync('git', a, { cwd: dir, env, encoding: 'utf8' });
+  const put = (f, s = 'x') => { mkdirSync(dirname(join(dir, f)), { recursive: true }); writeFileSync(join(dir, f), s); };
+  git('init', '-q', '-b', 'main');
+  mkdirSync(join(dir, 'tools'));
+  copyFileSync(cli, join(dir, 'tools/ci-plan.mjs'));
+  put('.gitignore', 'programming/net-quest/ignored.js\n');
+  put('programming/net-quest/app.js');
+  put('programming/cpp-quest/app.js');
+  put('tests/net/a.test.mjs');
+  git('add', '.');
+  git('commit', '-q', '-m', 'init');
+  const run = (...args) => {
+    const r = spawnSync(process.execPath, [join(dir, 'tools/ci-plan.mjs'), 'changed', ...args], { cwd: dir, env, encoding: 'utf8' });
+    return { ...r, jobs: r.stdout.split('\n').filter(l => l.startsWith('== ')) };
+  };
+  return { git, put, run, dir };
+}
+
+const NET = ['== engine tests (net, catalog)', '== browser smoke tests (net)'];
+const CPP = ['== engine tests (catalog)', '== browser smoke tests (cpp)'];
+
+test('changed picks an uncommitted edit', t => {
+  const { put, run } = fixture(t);
+  put('programming/net-quest/app.js', 'edited');
+  assert.deepEqual(run('HEAD').jobs, NET);
 });
 
-test('changed without a base, or with one git cannot resolve, exits 2', () => {
-  assert.equal(changed().status, 2);
-  assert.equal(changed('no-such-ref-xyz').status, 2);
+test('changed picks a staged edit', t => {
+  const { put, git, run } = fixture(t);
+  put('programming/net-quest/app.js', 'edited');
+  git('add', '.');
+  assert.deepEqual(run('HEAD').jobs, NET);
+});
+
+test('changed picks an untracked file and skips an ignored one', t => {
+  const { put, run } = fixture(t);
+  put('programming/cpp-quest/new.js');
+  put('programming/net-quest/ignored.js');
+  assert.deepEqual(run('HEAD').jobs, CPP);
+});
+
+test('changed picks commits since a base on another branch', t => {
+  const { put, git, run } = fixture(t);
+  git('switch', '-q', '-c', 'feature');
+  put('programming/net-quest/app.js', 'edited');
+  git('commit', '-q', '-am', 'edit');
+  assert.deepEqual(run('main').jobs, NET);
+});
+
+test('changed picks both quests of a rename', t => {
+  const { git, run } = fixture(t);
+  git('mv', 'programming/cpp-quest/app.js', 'programming/net-quest/moved.js');
+  assert.deepEqual(run('HEAD').jobs, ['== engine tests (net, catalog)', '== browser smoke tests (cpp, net)']);
+});
+
+test('changed with no change since the base runs no job and says so', t => {
+  const { run } = fixture(t);
+  const r = run('HEAD');
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(r.stdout, '');
+  assert.equal(r.stderr, 'no test job needed for the changes since HEAD\n');
+});
+
+test('changed without a base, or with one git cannot resolve, exits 2', t => {
+  const { run } = fixture(t);
+  assert.equal(run().status, 2);
+  const r = run('no-such-ref-xyz');
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /no-such-ref-xyz/);
+});
+
+test('changed with a base that shares no history exits 2', t => {
+  const { git, run, dir } = fixture(t);
+  git('switch', '-q', '--orphan', 'other');
+  git('commit', '-q', '--allow-empty', '-m', 'root');
+  // The orphan switch removed the tracked script from the tree.
+  mkdirSync(join(dir, 'tools'), { recursive: true });
+  copyFileSync(cli, join(dir, 'tools/ci-plan.mjs'));
+  const r = run('main');
+  assert.equal(r.status, 2);
+  assert.equal(r.stderr, 'no merge base between main and HEAD\n');
 });

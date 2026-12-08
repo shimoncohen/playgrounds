@@ -2,7 +2,7 @@
 //   git diff --name-only HEAD^1 HEAD | node tools/ci-plan.mjs   -> matrix for the changed parts
 //   node tools/ci-plan.mjs --all                                -> matrix for everything
 //   TASK='<matrix entry>' node tools/ci-plan.mjs run            -> runs one entry
-//   node tools/ci-plan.mjs changed <base>                       -> runs, in turn, every entry <base>...HEAD needs
+//   node tools/ci-plan.mjs changed <base>                       -> runs, in turn, every entry needs for the changes since the merge base of <base> and HEAD, uncommitted and untracked files included
 // Writes `matrix=<json>` to $GITHUB_OUTPUT when set, else prints it.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -68,11 +68,21 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   if (process.argv[2] === 'changed') {
     const base = process.argv[3];
     if (!base) { process.stderr.write('usage: node tools/ci-plan.mjs changed <base>\n'); process.exit(2); }
-    const diff = spawnSync('git', ['diff', '--name-only', `${base}...HEAD`], { cwd: ROOT, encoding: 'utf8' });
-    if (diff.status !== 0) { process.stderr.write(diff.stderr); process.exit(2); }
+    const git = (...args) => {
+      const r = spawnSync('git', args, { cwd: ROOT, encoding: 'utf8' });
+      // `git merge-base` exits 1 with no message when the histories are unrelated.
+      if (r.status !== 0) { process.stderr.write(r.stderr || `no merge base between ${base} and HEAD\n`); process.exit(2); }
+      return r.stdout;
+    };
+    const mb = git('merge-base', base, 'HEAD').trim();
+    if (!mb) { process.stderr.write(`no merge base between ${base} and HEAD\n`); process.exit(2); }
+    // --no-renames lists a rename's old path too, so the quest it left is tested.
+    const files = [...git('diff', '--name-only', '--no-renames', mb).split('\n'), ...git('ls-files', '--others', '--exclude-standard').split('\n')].filter(Boolean);
+    const jobs = plan(files, repoQuests());
+    if (!jobs.length) process.stderr.write(`no test job needed for the changes since ${base}\n`);
     let failed = false;
     // Every job runs even after one fails, so one run reports every failure.
-    for (const job of plan(diff.stdout.split('\n').filter(Boolean), repoQuests())) {
+    for (const job of jobs) {
       process.stdout.write(`== ${job.name}\n`);
       if (spawnSync(process.execPath, job.args, { stdio: 'inherit', cwd: ROOT }).status !== 0) failed = true;
     }
