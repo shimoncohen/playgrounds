@@ -89,7 +89,7 @@ The 26 missions keep their titles and order. Each one's visual kind:
 | Queues | Hot potato | predict | Predict who leaves each round |
 | Linked lists | Link three nodes | operate | Drag arrows to link the nodes in order |
 | Linked lists | Walk the chain | predict | Predict where the pointer lands next |
-| Linked lists | A LinkedList class | operate | Add and remove nodes; arrows re-point |
+| Linked lists | A LinkedChain class | operate | Add and remove nodes; arrows re-point |
 | Linked lists | Reverse the chain | predict | Predict each arrow flip |
 | Maps | Name tags | operate | Put tags in their buckets |
 | Maps | Is it in here? | operate | Ask the map; see the single bucket it checks |
@@ -103,6 +103,8 @@ The 26 missions keep their titles and order. Each one's visual kind:
 | Trees | Find a value | predict | Predict each left or right turn |
 
 The mission author may change a mission's kind while writing it if the other kind teaches it better. The table in this spec is the starting point, and the content is what counts.
+
+In the Linked lists chapter, the class mission ships as `LinkedChain`, not `LinkedList`, because the Rust engine reserves `LinkedList` and reports it as unsupported.
 
 **Operate check.** A start state, the allowed operations, and a goal predicate on the final state, with an optional "fewest moves" star. Passing depends only on the learner's operations in this mission (hard rule 5).
 
