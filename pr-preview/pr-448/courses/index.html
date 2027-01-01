@@ -19,7 +19,7 @@
   <div class="head">
     <h1 class="brand"><span class="logo" aria-hidden="true">🧭</span>Team courses</h1>
   </div>
-  <p class="lede">A course is a list of quest steps your team picked. Load a course file or link, and see how far you are through it.</p>
+  <p class="lede">A course is a list of quest steps your team picked. Follow one that someone sent you, or build your own and share it.</p>
 </header>
 
 <main>
@@ -27,24 +27,31 @@
   <button type="button" id="tab-courses" aria-pressed="true" aria-controls="panel-courses">My courses</button>
   <button type="button" id="tab-build" aria-pressed="false" aria-controls="builder">Build a course</button>
 </div>
-<div id="panel-courses">
+<div id="panel-courses" class="cols">
 <section class="box">
-  <label class="pick">Load a course file <input type="file" id="file" accept=".json,application/json"></label>
+  <h2>Your courses</h2>
+  <p id="empty" class="muted">No courses yet. Load a course file, or open a course link someone sent you.</p>
+  <ul id="list" class="courses"></ul>
+  <label class="btn pick">Load a course file<input type="file" id="file" class="sr" accept=".json,application/json"></label>
   <p id="notice" class="notice"></p>
   <p id="status" class="status" role="status"></p>
-  <ul id="list" class="courses"></ul>
-  <p id="empty" class="muted">No courses yet. Load a course file, or open a course link.</p>
 </section>
 <section id="view" class="box view" hidden></section>
 </div>
-<section id="builder" class="box builder" hidden>
-  <div id="b-pick"></div>
+<div id="builder" class="cols" hidden>
+  <section class="box">
+    <h2>Add steps</h2>
+    <div id="b-pick"></div>
+  </section>
+  <section class="box">
+    <h2>Your course</h2>
+    <p id="b-blank" class="muted">No steps yet. Pick a quest, or a part of one, and add it.</p>
+    <ol id="b-steps" class="steps"></ol>
+    <div id="b-meta"></div>
+    <div id="b-share"></div>
+  </section>
   <p id="b-status" class="bstatus" role="status"></p>
-  <h2>Your course</h2>
-  <ol id="b-steps" class="steps"></ol>
-  <div id="b-meta"></div>
-  <div id="b-share"></div>
-</section>
+</div>
 <p class="note keep"><b>Courses are stored in this browser.</b> Clearing site data erases them, so keep the course file.</p>
 </main>
 </div>
