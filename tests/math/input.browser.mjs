@@ -159,6 +159,47 @@ test('switching modes keeps the steps both ways', async () => {
   await ctx.close();
 });
 
+test('switching to the math keyboard keeps half-typed steps and every step after them', async () => {
+  const { ctx, page, errors } = await open('text');
+  await page.focus('#work .mq-field');
+  await typeChain(page, ['2-6+10', '12+', '3*', 'sqrt(9', '6']);
+  await page.click('#work .mq-switch input');
+  await page.waitForSelector('#work math-field');
+  // The math keyboard closes the bracket of `sqrt(9` by itself.
+  assert.deepEqual((await values(page)).map(squash), ['2-6+10', '12+', '3*', 'sqrt(9)', '6']);
+  assert.deepEqual(await marks(page), ['✓', '✗', '✗', '✗', '✓', '']);
+
+  await page.click('#work .mq-step:nth-child(2) math-field');
+  await page.waitForFunction(() => document.activeElement.matches('.mq-step:nth-child(2) math-field'));
+  await page.keyboard.press('End');
+  await page.keyboard.press('Backspace');
+  await page.keyboard.type('-6');
+  await page.keyboard.press('Tab');
+  assert.equal(squash((await values(page))[1]), '12-6', 'a kept step can be finished');
+  assert.equal((await marks(page))[1], '✓');
+
+  await page.click('#work .mq-switch input');
+  await page.waitForSelector('#work input.mq-field');
+  assert.deepEqual((await values(page)).map(squash), ['2-6+10', '12-6', '3*', 'sqrt(9)', '6']);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+test('the symbol keys stay hidden while the math keyboard loads', async () => {
+  const ctx = await browser.newContext(), page = await ctx.newPage(), errors = [];
+  page.on('pageerror', e => errors.push(e.message));
+  let release;
+  const held = new Promise(r => { release = r; });
+  await page.route('**/mathlive.min.js', async route => { await held; await route.continue(); });
+  await page.goto(base + PAGE, { waitUntil: 'commit' });
+  await page.waitForSelector('#work .mq-keypad', { state: 'attached' });
+  assert.equal(await page.isVisible('#work .mq-keypad'), false);
+  release();
+  await page.waitForSelector('#work math-field');
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
 test('round trip: every notation goes text -> MathLive -> translate and keeps its value', async () => {
   const { ctx, page, errors } = await open('visual');
   const rows = await page.evaluate(list => list.map(n => {

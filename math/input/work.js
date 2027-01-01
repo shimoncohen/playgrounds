@@ -23,6 +23,13 @@
     try { katex.render(tex(s), el, { throwOnError: false }); } catch (e) { /* half-typed step: no preview yet */ }
   };
 
+  // math.js cannot read a half-typed step, so MathLive takes that one as plain typed math.
+  const fill = (f, s) => {
+    let t;
+    try { t = tex(s); } catch (e) { f.setValue(s, { format: 'ascii-math' }); return; }
+    f.setValue(t);
+  };
+
   const prefs = () => { try { return JSON.parse(localStorage.getItem(PREFS)) || {}; } catch (e) { return {}; } };
   const savePrefs = p => { try { localStorage.setItem(PREFS, JSON.stringify(p)); } catch (e) { /* storage blocked: keep the choice for this visit */ } };
 
@@ -67,6 +74,7 @@
     tip.innerHTML = 'Typing <kbd>/</kbd> starts a fraction. Press <kbd>→</kbd> to leave it before typing the rest.';
     const pad = h('div', 'mq-keypad', el);
     pad.setAttribute('aria-label', 'Symbols');
+    pad.hidden = true;
     for (const [label, ins, name] of KEYS) {
       const b = h('button', 'btn', pad, label);
       b.type = 'button';
@@ -119,7 +127,6 @@
       let f;
       if (mode === 'visual') {
         f = h('math-field', 'mq-field', li);
-        if (value) f.setValue(tex(value));
       } else {
         f = h('input', 'mq-field', li);
         f.type = 'text';
@@ -148,6 +155,8 @@
         }
       });
       if (after) after.after(li); else list.appendChild(li);
+      // MathLive ignores the input format until the field is in the page.
+      if (mode === 'visual' && value) fill(f, value);
       label();
       return f;
     };
