@@ -44,15 +44,23 @@
     if (text !== undefined) e.textContent = text;
     return e;
   };
-  const button = (id, text, onclick) => {
-    const b = el('button', 'btn', text);
+  const button = (id, text, onclick, cls = 'btn') => {
+    const b = el('button', cls, text);
     b.type = 'button';
     b.id = id;
     b.onclick = onclick;
     return b;
   };
   const noun = (word, range) => word + (/[-,]/.test(range) ? 's ' : ' ') + range;
-  const stepLabel = (name, s) => name + (s.chapters ? ' · ' + noun('chapter', s.chapters) : '') + (s.missions ? ', ' + noun('mission', s.missions) : '');
+  const SEP = ' · ';
+  const stepLabel = (name, s) => name + (s.chapters ? SEP + noun('chapter', s.chapters) : '') + (s.missions ? ', ' + noun('mission', s.missions) : '');
+
+  function labelEl(name, s) {
+    const label = el('span', 'label', name);
+    const range = stepLabel('', s).slice(SEP.length);
+    if (range) label.append(el('span', 'sep', SEP), el('span', 'range', range));
+    return label;
+  }
 
   // `course` may be a getter, called at click time so a throw reaches `report` instead of the page.
   function share(course, { prefix = '', report = say, done = () => {} } = {}) {
@@ -60,12 +68,15 @@
     const link = el('input', 'link');
     link.id = prefix + 'link';
     link.readOnly = true;
+    link.hidden = true;
     const label = el('label', 'sr', 'Course link');
     label.htmlFor = prefix + 'link';
     const warn = el('p', 'warn');
     warn.id = prefix + 'link-warn';
     const long = el('p', 'warn');
     long.id = prefix + 'link-long';
+    const copied = el('p', 'copied');
+    copied.setAttribute('role', 'status');
     const download = button(prefix + 'download', 'Download file', () => {
       try {
         const course = get();
@@ -85,17 +96,21 @@
         const lb = window.Courses.linkBase(location);
         const course = get();
         link.value = await window.Courses.encodeLink(course, lb.base);
+        link.hidden = false;
         warn.textContent = lb.warning ? lb.warning.message : '';
         long.textContent = link.value.length > window.Courses.LINK_WARN ? 'Link too long, send the file instead.' : '';
         done();
         // Awaited so a refused write (headless, no permission) is caught here and not reported as a page error.
-        try { await navigator.clipboard.writeText(link.value); } catch (e) {}
+        try {
+          await navigator.clipboard.writeText(link.value);
+          copied.textContent = 'Link copied.';
+        } catch (e) { copied.textContent = 'Select the link and copy it.'; }
       } catch (err) { report(err.message); }
     });
     const row = el('div', 'share');
     row.append(download, copy);
     const box = el('div');
-    box.append(row, label, link, warn, long);
+    box.append(row, label, link, copied, warn, long);
     return box;
   }
 
@@ -122,7 +137,7 @@
     if (course.note) head.push(el('p', 'note', course.note));
     head.push(el('p', 'overall', p.done + ' of ' + p.total + ' missions done'), bar);
     if (p.next) {
-      const go = el('a', 'btn go', 'Continue');
+      const go = el('a', 'btn primary', 'Continue');
       go.id = 'continue';
       go.href = href(resolved.steps[p.next.step].q, p.next);
       head.push(go);
@@ -131,15 +146,20 @@
     const steps = el('ol', 'steps');
     resolved.steps.forEach((s, i) => {
       const ps = p.steps[i];
-      const li = el('li');
-      li.append(el('span', 'label', stepLabel(s.q ? s.q.name : s.step.quest, s.step)));
-      if (!s.available) li.append(el('span', 'na', C.NOT_AVAILABLE));
+      const finished = s.available && ps.total > 0 && ps.done === ps.total;
+      const li = el('li', !s.available ? 'off' : finished ? 'done' : p.next && p.next.step === i ? 'next' : '');
+      const what = el('div', 'what');
+      what.append(labelEl(s.q ? s.q.name : s.step.quest, s.step));
+      li.append(what);
+      if (!s.available) what.append(el('span', 'na', C.NOT_AVAILABLE));
       else {
-        li.append(el('span', 'count', ps.done + ' of ' + ps.total + ' done'));
-        if (ps.total && ps.done === ps.total) li.append(el('span', 'mark', '✓ Done'));
-        if (s.skip) li.append(el('p', 'skip', s.skip + ' earlier missions of this quest are not in this course. Later missions may use words those teach.'));
+        const state = el('div');
+        state.append(el('span', 'count', ps.done + ' of ' + ps.total + ' done'));
+        if (finished) state.append(el('span', 'mark', '✓ Done'));
+        what.append(state);
+        if (s.skip) what.append(el('p', 'skip', s.skip + ' earlier missions of this quest are not in this course. Later missions may use words those teach.'));
         if (ps.open) {
-          const a = el('a', 'open', 'Open');
+          const a = el('a', 'btn open', 'Open');
           a.href = href(s.q, ps.open);
           a.setAttribute('aria-label', 'Open ' + stepLabel(s.q.name, s.step));
           li.append(a);
@@ -344,12 +364,14 @@
   }
 
   function renderDraft() {
+    $('b-blank').hidden = draft.length > 0;
     $('b-steps').replaceChildren(...draft.map((s, i) => {
-      const label = stepLabel(QUESTS.find(q => shortKey(q) === s.quest).name, s);
-      const row = (cls, text, off, onclick) => {
-        const b = el('button', cls, text);
+      const name = QUESTS.find(q => shortKey(q) === s.quest).name;
+      const row = (cls, icon, action, off, onclick) => {
+        const b = el('button', cls, icon);
         b.type = 'button';
-        b.setAttribute('aria-label', (cls === 'rm' ? 'Remove ' : 'Move ' + text.toLowerCase() + ' ') + label);
+        b.title = action;
+        b.setAttribute('aria-label', action + ' ' + stepLabel(name, s));
         b.disabled = off;
         b.onclick = onclick;
         return b;
@@ -362,15 +384,17 @@
       const li = el('li');
       const btns = el('div', 'rowbtns');
       btns.append(
-        row('up', 'Up', i === 0, swap(-1)),
-        row('down', 'Down', i === draft.length - 1, swap(1)),
-        row('rm', 'Remove', false, () => {
+        row('up', '↑', 'Move up', i === 0, swap(-1)),
+        row('down', '↓', 'Move down', i === draft.length - 1, swap(1)),
+        row('rm', '✕', 'Remove', false, () => {
           draft.splice(i, 1);
           renderDraft();
           focusRow(Math.min(i, draft.length - 1), 'rm');
         }),
       );
-      li.append(el('span', 'label', label), btns);
+      const what = el('div', 'what');
+      what.append(labelEl(name, s));
+      li.append(what, btns);
       return li;
     }));
     renderShare();
@@ -383,7 +407,11 @@
       if (note.value) c.note = note.value;
       return C.parseCourse(JSON.stringify(c));
     };
-    const box = share(course, { prefix: 'b-', report: bsay, done: () => bsay('') });
+    const report = text => {
+      bsay(text);
+      if (!title.value.trim()) title.focus();
+    };
+    const box = share(course, { prefix: 'b-', report, done: () => bsay('') });
     bsay('');
     if (!draft.length) {
       for (const b of box.querySelectorAll('button')) b.disabled = true;
@@ -408,7 +436,7 @@
         bsay('');
         renderDraft();
       } catch (err) { bsay(err.message); }
-    }),
+    }, 'btn primary'),
   );
   picks.quest.onchange = setQuest;
   picks.kind.onchange = showKind;

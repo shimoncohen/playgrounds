@@ -6538,20 +6538,22 @@ test('courses page tabs through every control in order with a visible focus outl
   const course = { ...mkCourse('focus-course', 'Focus'), steps: [{ quest: 'shell-quest', chapters: '1' }, { quest: 'ds-quest', chapters: '1', missions: '1-4' }] };
   const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(course, seedSaves));
   await page.waitForSelector('#view ol.steps > li');
-  await page.focus('#file');
+  await page.click('#copy-link');
+  await page.waitForSelector('#link');
+  await page.focus('#tab-build');
   const stops = [];
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 9; i++) {
     await page.keyboard.press('Tab');
     stops.push(await page.evaluate(() => {
-      const e = document.activeElement, s = getComputedStyle(e);
+      const e = document.activeElement, s = getComputedStyle(e.type === 'file' ? e.closest('label') : e);
       return { name: e.getAttribute('aria-label') || e.id || e.textContent.trim(), outline: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0 };
     }));
   }
   const names = stops.map(s => s.name);
-  assert.deepEqual(names.slice(0, 2), ['View Focus', 'Remove Focus']);
-  assert.equal(names[2], 'continue');
-  assert.ok(names[3].startsWith('Open ') && names[4].startsWith('Open '), names.join(' | '));
-  assert.deepEqual(names.slice(5), ['download', 'copy-link', 'link']);
+  assert.deepEqual(names.slice(0, 3), ['View Focus', 'Remove Focus', 'file']);
+  assert.equal(names[3], 'continue');
+  assert.ok(names[4].startsWith('Open ') && names[5].startsWith('Open '), names.join(' | '));
+  assert.deepEqual(names.slice(6), ['download', 'copy-link', 'link']);
   assert.ok(stops.every(s => s.outline), 'every stop shows an outline: ' + JSON.stringify(stops));
   assert.deepEqual(errors, []);
   await ctx.close();
@@ -6623,6 +6625,52 @@ test('courses page downloads the file and fills the link field with the warning 
   await page.waitForTimeout(300);
   assert.deepEqual(errors, []);
   await ctx.close();
+});
+
+test('courses page shows the link field only once a link is made, and says whether it was copied', async () => {
+  for (const [works, text] of [[true, 'Link copied.'], [false, 'Select the link and copy it.']]) {
+    const clipboard = c => c.addInitScript(ok => Object.defineProperty(navigator, 'clipboard', { value: { writeText: async t => { if (!ok) throw new Error('refused'); window.copiedText = t; } } }), works);
+    const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(EXAMPLE_COURSE, clipboard));
+    await page.waitForSelector('#copy-link');
+    assert.equal(await page.isVisible('#link'), false);
+    await page.click('#copy-link');
+    await until(async () => (await page.textContent('#view .copied')) === text);
+    assert.equal(await page.isVisible('#link'), true);
+    if (works) assert.equal(await page.evaluate(() => window.copiedText), await page.inputValue('#link'));
+    assert.deepEqual(errors, []);
+    await ctx.close();
+  }
+});
+
+test('courses page marks finished, next and unavailable stops on the route', async () => {
+  const course = { ...mkCourse('route-course'), steps: [{ quest: 'shell-quest', chapters: '1' }, { quest: 'ds-quest', chapters: '1' }, { quest: 'script-quest' }, { quest: 'unknown-quest' }] };
+  const { ctx, page, errors } = await open(`${base}/courses/`, {}, withCourse(course, seedSaves));
+  await page.waitForSelector('#view ol.steps > li');
+  assert.deepEqual(await page.$$eval('#view ol.steps > li', l => l.map(li => li.className)), ['done', 'next', '', 'off']);
+  assert.deepEqual(errors, []);
+  await ctx.close();
+});
+
+// A control nobody styled keeps the browser's own 2px outset or inset border, or its native widget.
+test('no page shows a control with the browser default look', async () => {
+  const bare = page => page.evaluate(() => [...document.querySelectorAll('button, select, textarea, input')].filter(e => {
+    const s = getComputedStyle(e), r = e.getBoundingClientRect();
+    if (!e.checkVisibility() || r.width < 2 || s.opacity === '0') return false;
+    if (e.type === 'file') return true;
+    return ['outset', 'inset'].includes(s.borderTopStyle) && parseFloat(s.borderTopWidth) > 0;
+  }).map(e => e.tagName + '#' + e.id + '.' + e.className));
+  for (const url of ['', 'courses/', ...PAGES]) {
+    const { ctx, page } = await open(`${base}/${url}`, {}, url === 'courses/' ? withCourse(EXAMPLE_COURSE) : undefined);
+    assert.deepEqual(await bare(page), [], url || 'landing');
+    if (url === 'courses/') {
+      await page.click('#tab-build');
+      for (const kind of ['tier', 'chapters', 'missions', 'flat']) {
+        await bAdd(page, 'shell-quest-v1', kind, async () => { if (kind === 'flat') await page.fill('#b-flat', '1'); });
+        assert.deepEqual(await bare(page), [], 'builder ' + kind);
+      }
+    }
+    await ctx.close();
+  }
 });
 
 test('courses page warns when the link is too long', async () => {
@@ -6818,6 +6866,7 @@ test('courses builder refuses bad input, an empty title and a step past the step
   page.on('download', () => { downloads++; });
   await page.click('#b-download');
   await until(async () => (await bstatus(page)) === NO_TITLE);
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'b-title', 'focus goes to the missing title');
   await page.$eval('#b-status', e => { e.textContent = ''; });
   await page.click('#b-copy-link');
   await until(async () => (await bstatus(page)) === NO_TITLE);
