@@ -5,7 +5,7 @@
 #   tools/publish_site.sh pr <number>      pr-preview/pr-<number>/
 #   tools/publish_site.sh remove-pr <n>    delete that preview
 #
-# Run from the repo root with push access to `origin`. The site is index.html, shared/, programming/, math/, trophy-room/ and *-quest/.
+# Run from the repo root with push access to `origin`. The site is index.html, shared/, programming/, math/, trophy-room/, courses/ (when present) and *-quest/.
 set -euo pipefail
 
 mode=${1:?usage: publish_site.sh main | pr <number> | remove-pr <number>}
@@ -14,6 +14,8 @@ if [[ $mode != main && ! $num =~ ^[0-9]+$ ]]; then echo "a PR number is required
 
 root=$(git rev-parse --show-toplevel)
 site=(index.html shared programming math trophy-room)
+# Guarded: `cp -r` of a missing folder fails under `set -e`.
+if [[ -d $root/courses ]]; then site+=(courses); fi
 shopt -s nullglob
 for d in "$root"/*-quest; do site+=("$(basename "$d")"); done
 shopt -u nullglob

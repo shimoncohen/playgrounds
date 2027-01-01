@@ -36,6 +36,44 @@ test('stats ignore junk, out-of-range, padded and wrong-separator keys', () => {
   assert.equal(s.started, false);
 });
 
+test('stats count nothing when done is an array or text, or the save is not an object', () => {
+  const q = Q('a', 'math', [2]);
+  for (const save of [{ done: [] }, { done: ['0.0'] }, { done: '0.0' }, 'x', 5, [1], undefined]) assert.equal(T.questStats(q, save).missionsDone, 0, JSON.stringify(save));
+});
+
+test('doneUnits reads both separators as 0-based pairs', () => {
+  assert.deepEqual(plain(T.doneUnits(Q('a', 'math', [2, 1]), { done: { '0.1': 1, '1.0': true } })), [[0, 1], [1, 0]]);
+  assert.deepEqual(plain(T.doneUnits(Q('b', 'math', [2, 1], '-'), { done: { '1-0': 1, '0-0': 1 } })), [[1, 0], [0, 0]]);
+});
+
+test('doneUnits drops an out-of-range chapter and an out-of-range mission', () => {
+  assert.deepEqual(plain(T.doneUnits(Q('a', 'math', [2, 1]), { done: { '2.0': 1, '1.1': 1, '0.2': 1, '1.0': 1 } })), [[1, 0]]);
+});
+
+test('doneUnits drops a key with the other separator, in each direction', () => {
+  assert.deepEqual(plain(T.doneUnits(Q('a', 'math', [2], '.'), { done: { '0-0': 1, '0.1': 1 } })), [[0, 1]]);
+  assert.deepEqual(plain(T.doneUnits(Q('b', 'math', [2], '-'), { done: { '0.0': 1, '0-1': 1 } })), [[0, 1]]);
+});
+
+test('doneUnits keeps 1 and true and skips false, 0, null and empty text', () => {
+  const done = { '0.0': false, '0.1': 0, '0.2': null, '0.3': '', '0.4': 1, '0.5': true };
+  assert.deepEqual(plain(T.doneUnits(Q('a', 'math', [6]), { done })), [[0, 4], [0, 5]]);
+});
+
+test('doneUnits ignores junk, padded and prototype keys', () => {
+  const done = { 'a.b': 1, '00.0': 1, '0.0.0': 1, '-1.0': 1, '0.': 1, '': 1, ...JSON.parse('{"__proto__": 1}') };
+  assert.deepEqual(plain(T.doneUnits(Q('a', 'math', [2]), { done })), []);
+});
+
+test('doneUnits gives nothing for a save that is not an object or has no object done', () => {
+  const q = Q('a', 'math', [2]);
+  for (const save of [null, undefined, 'x', 5, [1], { done: [] }, { done: 'x' }, {}]) assert.deepEqual(plain(T.doneUnits(q, save)), [], JSON.stringify(save));
+});
+
+test('doneUnits keeps the order of the keys, with no sorting', () => {
+  assert.deepEqual(plain(T.doneUnits(Q('a', 'math', [3, 3]), { done: { '1.2': 1, '0.1': 1, '1.0': 1, '0.0': 1 } })), [[1, 2], [0, 1], [1, 0], [0, 0]]);
+});
+
 test('stats take xp only when it is a finite number of at least 0', () => {
   for (const xp of [NaN, -5, '10', Infinity, null]) assert.equal(T.questStats(Q('a', 'math', [1]), { xp }).xp, 0, String(xp));
   assert.equal(T.questStats(Q('a', 'math', [1]), null).missionsDone, 0);

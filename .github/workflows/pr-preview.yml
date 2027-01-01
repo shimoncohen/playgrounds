@@ -16,6 +16,7 @@ on:
       - 'programming/**'
       - 'math/**'
       - 'trophy-room/**'
+      - 'courses/**'
       - '*-quest/**'
       - 'tools/publish_site.sh'
       - '.github/workflows/pr-preview.yml'

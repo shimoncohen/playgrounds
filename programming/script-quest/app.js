@@ -591,6 +591,10 @@ $('#guide').addEventListener('click',e=>{
 
 // ================= BOOT =================
 renderTop();
+// A deep link only moves the saved position; the boot setChapter below does the one render and save.
+const deepAt=/^#at=(\d+)\.(\d+)$/.exec(location.hash);
+if(deepAt){const c=Number(deepAt[1]),m=Number(deepAt[2]);
+  if(c>=1&&c<=CH.length&&m>=1&&m<=CH[c-1].missions.length){S.chap=c-1;S.cur[c-1]=m-1;try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}}
 setChapter(Math.min(S.chap||0,CH.length-1));
 if(location.hash==='#fire')showTab('fire');else if(location.hash==='#guide')showTab('guide');
 

@@ -393,5 +393,7 @@ let armProg=0;$('#guide').addEventListener('click',e=>{const b=e.target.closest(
 
 /* ---------- boot ---------- */
 window.addEventListener('resize',()=>placeBand());
+{const m=/^#at=(\d+)\.(\d+)$/.exec(location.hash),c=m&&Number(m[1]),n=m&&Number(m[2]);
+if(m&&c>=1&&c<=CH.length&&n>=1&&n<=CH[c-1].missions.length){S.free=null;S.ch=c-1;S.mi=n-1;S.tab='quest';try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}}
 renderXP();loadMission();showTab(S.tab==='guide'||S.tab==='fire'?S.tab:'quest');
 })();

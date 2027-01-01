@@ -1341,6 +1341,8 @@ document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.cl
 document.addEventListener('keydown',e=>{if(e.key==='F10'&&!$('tab-quest').hidden&&document.activeElement!==ta){e.preventDefault();stepBtn()}});
 
 /* ---------- boot ---------- */
+{const m=/^#at=(\d+)\.(\d+)$/.exec(location.hash),c=m&&Number(m[1]),n=m&&Number(m[2]);
+if(m&&c>=1&&c<=CH.length&&n>=1&&n<=CH[c-1].missions.length){S.inSandbox=false;S.ch=c-1;S.mi=n-1;save();try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}}
 renderXP();renderChapters();renderGuide();fireStats();
 if(S.inSandbox)setCode(S.sandbox||SANDBOX);else setCode(S.codes[mkey(S.ch,S.mi)]??curM().start);
 renderMission();renderMem(null);buttons();

@@ -233,6 +233,8 @@ $('#guide').addEventListener('click',e=>{const b=e.target.closest('button');if(!
   if(b.id==='resetProgress'){if(!b.classList.contains('armed')){b.classList.add('armed');b.textContent='Click again to erase your XP and finished missions';clearTimeout(armProg);armProg=setTimeout(()=>{b.classList.remove('armed');b.textContent='Reset all progress';},4000);return;}
     S=fresh();save();renderXP();showTab('quest',true);gotoMission(0,0);}});
 
-/* ---------- boot (reads the save, never writes it) ---------- */
+/* ---------- boot (reads the save, never writes it, except to move the position for a valid #at= link) ---------- */
+{const m=/^#at=(\d+)\.(\d+)$/.exec(location.hash),c=m&&Number(m[1]),n=m&&Number(m[2]);
+if(m&&c>=1&&c<=CH.length&&n>=1&&n<=CH[c-1].missions.length){S.ch=c-1;S.mi=n-1;S.tab='quest';save();try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}}}
 setView('term');renderXP();renderChapters();renderMission();startSession();showTab(S.tab);
 })();
